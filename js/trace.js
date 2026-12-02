@@ -69,12 +69,14 @@ export function parseTrace(text) {
   if (kept.length < good.length) warnings.push(`${good.length - kept.length} rows with a repeated frequency were dropped.`);
   if (kept.length < 2) throw new Error("No frequency and level pairs were found. A trace needs at least 2 rows of Hz and dB.");
   let points = kept.map((p) => [p[0], p[1]]);
-  if (tf) tf = { ...tf, cells: kept.map((p) => p[2]) };
+  // the same checks a saved trace gets on loading (cleanTf), so a layout kept now is still kept after a reload
+  if (tf) tf = cleanTf({ ...tf, cells: kept.map((p) => p[2]) }, kept.length, kept.map((_, i) => i));
   if (points.length > MAX_TRACE_POINTS) {
     const before = points.length;
     points = binTo48(points);
     tf = null; // averaged points no longer line up with the file's own rows
     warnings.push(`The trace had ${before} points, so it was averaged to ${points.length} (1/48 octave), so it can't be downloaded back with the target.`);
+    if (points.length < 2) throw new Error("All the rows fall within 1/48 octave of each other. A trace needs at least 2 points.");
   }
   return { points, warnings, source, ...(tf ? { tf } : {}) };
 }
@@ -97,7 +99,8 @@ function readTfLayout(lines, rows, text) {
   const header = head.at(-1) ?? "";
   if (!/^\s*frequency\b[^\t]*\t\s*magnitude\b/i.test(header)) return null;
   if (header.split("\t").length !== cols) return null;
-  const dp = Math.min(6, Math.max(...rows.map((r) => (r[2][1].trim().split(".")[1] ?? "").length)));
+  // a loop, not Math.max(...rows): a long FFT export has more rows than a function call can take as arguments
+  const dp = Math.min(6, rows.reduce((m, r) => Math.max(m, (r[2][1].trim().split(".")[1] ?? "").length), 0));
   return { head, dp, eol: text.includes("\r\n") ? "\r\n" : "\n", cells: [] };
 }
 

@@ -489,7 +489,7 @@ function startApp() {
   applyTheme();
 
   $("btn-copy").addEventListener("click", async () => {
-    const { points } = buildCrv(doc);
+    const { points } = buildCrv(doc, exportFormat, { withText: false }); // the points the table shows (GLOBCON has its own grid)
     const out = points.map(([f, g]) => `${fmt6(f)}\t${fmt6(g)}`).join("\n");
     const btn = $("btn-copy");
     let ok = false;

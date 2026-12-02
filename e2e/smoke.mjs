@@ -65,7 +65,7 @@ async function devtoolsPort() {
       const text = await readFile(join(profile, "DevToolsActivePort"), "utf8");
       return Number(text.split("\n")[0]);
     } catch {
-      if (browserExit !== null) break;
+      if (browserExit !== null && browserExit !== 0) break; // exit code 0 can be a launcher (Edge) handing over to the real browser
       await new Promise((r) => setTimeout(r, 100));
     }
   }
@@ -353,6 +353,85 @@ try {
     assert.match(r.status, /Saved/);
     assert.equal(r.afterNew, "Target curve");
     assert.equal(r.back, "My saved curve");
+  });
+
+  await test("Save preset as JSON downloads a file, and Copy as text copies the rows the table shows (GLOBCON too)", async () => {
+    await open("/?fresh");
+    const r = await run(`const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const names = []; const clk = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { names.push(this.download); };
+      document.getElementById("btn-presets").click(); await wait(200);
+      [...document.querySelectorAll("#presets-body button")].find(b => b.textContent.trim() === "Save preset as JSON").click(); await wait(200);
+      HTMLAnchorElement.prototype.click = clk;
+      document.getElementById("btn-presets-close").click();
+      const copied = []; navigator.clipboard.writeText = async (t) => { copied.push(t); };
+      const sel = document.getElementById("export-format");
+      sel.value = "globcon-csv"; sel.dispatchEvent(new Event("change", { bubbles: true })); await wait(300);
+      const tableRows = document.querySelectorAll("#points-table tbody tr").length;
+      document.getElementById("btn-copy").click(); await wait(200);
+      sel.value = "smaart-tf"; sel.dispatchEvent(new Event("change", { bubbles: true })); await wait(200);
+      return { json: names[0] ?? null, tableRows, copiedRows: copied.length ? copied[0].split(String.fromCharCode(10)).length : 0 };`);
+    assert.equal(r.json, "Target curve.json");
+    assert.equal(r.tableRows, 1024);
+    assert.equal(r.copiedRows, 1024);
+  });
+
+  await test("the editor stops at 50 layers (the most a saved curve can hold), and Add point copes with tiny frequencies", async () => {
+    const { newDoc, newLayer } = await import("../js/doc.js");
+    const full = newDoc();
+    full.layers[0].points = [[0.01, 0], [0.02, 0]];
+    while (full.layers.length < 50) full.layers.push(newLayer("gain"));
+    const planted = await send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("tcb-autosave", ${JSON.stringify(JSON.stringify(full))})` });
+    await open("/");
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: planted.identifier });
+    const r = await run(`const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const count = () => document.querySelectorAll("#layers li.layer").length;
+      const before = count();
+      document.getElementById("add-kind").value = "gain"; document.getElementById("btn-add").click(); await wait(200);
+      const after = count();
+      const notice = document.getElementById("notice").textContent;
+      document.querySelector("#layers li.layer .title").click(); await wait(100);
+      const addPoint = () => [...document.querySelectorAll("#layers li.layer button")].find(b => b.textContent === "Add point");
+      addPoint().click(); await wait(100); addPoint().click(); await wait(100);
+      const hz = [...document.querySelectorAll("#layers .pts-table input[aria-label$=' Hz']")].map(i => Number(i.value));
+      return { before, after, notice: /at most 50 layers/.test(notice), hz };`);
+    assert.deepEqual([r.before, r.after, r.notice], [50, 50, true]);
+    assert.equal(r.hz.length, 4);
+    assert.ok(r.hz.every((f) => f > 0) && new Set(r.hz).size === 4, `frequencies ${r.hz}`);
+    // a Points layer stops at 5000 points, the most a saved layer can hold
+    const big = newDoc();
+    big.layers[0].points = Array.from({ length: 5000 }, (_, i) => [20 + i, 0]);
+    const planted2 = await send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("tcb-autosave", ${JSON.stringify(JSON.stringify(big))})` });
+    await open("/");
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: planted2.identifier });
+    const p = await run(`const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      document.querySelector("#layers li.layer .title").click(); await wait(300);
+      [...document.querySelectorAll("#layers li.layer button")].find(b => b.textContent === "Add point").click(); await wait(300);
+      return { title: document.querySelector("#layers li.layer .title").textContent, notice: /at most 5000 points/.test(document.getElementById("notice").textContent) };`);
+    assert.match(p.title, /Points \(5000\)/);
+    assert.equal(p.notice, true);
+    // a new Points layer brings 2 points, so a curve already at 20000 points in total takes no more
+    const crowded = newDoc();
+    crowded.layers[0].points = Array.from({ length: 5000 }, (_, i) => [20 + i, 0]);
+    for (let k = 1; k < 4; k++) { const l = newLayer("points"); l.points = crowded.layers[0].points.map(([f, g]) => [f + k / 10, g]); crowded.layers.push(l); }
+    const planted3 = await send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("tcb-autosave", ${JSON.stringify(JSON.stringify(crowded))})` });
+    await open("/");
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: planted3.identifier });
+    const t = await run(`const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const before = document.querySelectorAll("#layers li.layer").length;
+      const kind = document.getElementById("add-kind"); kind.value = "points"; kind.dispatchEvent(new Event("change"));
+      document.getElementById("btn-add").click(); await wait(300);
+      return { added: document.querySelectorAll("#layers li.layer").length - before, notice: /20000 points/.test(document.getElementById("notice").textContent) };`);
+    assert.deepEqual(t, { added: 0, notice: true });
+    await open("/?fresh");
+  });
+
+  await test("with a trim hiding the first point, a drag handle can still be reached with Tab", async () => {
+    await open("/?fresh");
+    const r = await run(`const lo = document.getElementById("trim-low"); lo.value = "40"; lo.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise(r => setTimeout(r, 200));
+      const hs = [...document.querySelectorAll("#plot .handle")];
+      return { handles: hs.length, tabbable: hs.filter(h => h.getAttribute("tabindex") === "0").length };`);
+    assert.deepEqual(r, { handles: 1, tabbable: 1 });
   });
 
   await test("About opens as a pop-out and closes again", async () => {

@@ -175,7 +175,8 @@ export function createPlot(svg, callbacks = {}) {
     }
     layers.handles.replaceChildren();
     const hs = m.hidePoints ? [] : m.handles ?? [];
-    if (rovingIndex >= hs.length) rovingIndex = 0;
+    // handles keep their point's index, and a trim can hide some, so fall back to the first handle that is drawn
+    if (!hs.some((h) => h.i === rovingIndex)) rovingIndex = hs[0]?.i ?? 0;
     for (const h of hs) {
       const cx = Math.min(M.l + PW, Math.max(M.l, xOf(h.f)));
       const cy = Math.min(M.t + PH, Math.max(M.t, yOf(h.g)));

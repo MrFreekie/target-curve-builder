@@ -1,6 +1,6 @@
 // Bringing a curve in: the Import button and drag-and-drop (replace or add as a layer), the reference trace, and shared
 // links (copy one, open one). Everything it changes goes through the document (app.doc) and update().
-import { docFromImport, isBlank, addImportedLayer, totalPoints, MAX_TOTAL_POINTS, newLayer } from "./doc.js";
+import { docFromImport, isBlank, addImportedLayer, totalPoints, MAX_TOTAL_POINTS, MAX_LAYERS, newLayer } from "./doc.js";
 import * as presets from "./presets.js";
 import { parseTrace, traceCurve, traceWithTarget, traceMask, PEAK_LABELS, TRACE_SMOOTHINGS, TRACE_OFFSET_LIMIT, MAX_TRACE_TEXT } from "./trace.js";
 import { evaluate } from "./curve.js";
@@ -196,6 +196,7 @@ export function createImportUi(app, layersUi) {
   $("tr-layer").addEventListener("click", () => {
     if (!app.doc.template) return;
     if (totalPoints(app.doc) + app.doc.template.points.length > MAX_TOTAL_POINTS) { showNotice([`Adding the trace would take the curve past ${MAX_TOTAL_POINTS} points in total. Delete a Points layer first.`]); return; }
+    if (app.doc.layers.length >= MAX_LAYERS) { showNotice([`A curve holds at most ${MAX_LAYERS} layers. Delete a layer first.`]); return; }
     const l = newLayer("points");
     l.points = traceCurve(app.doc.template);
     l.label = app.doc.template.name || "Trace";

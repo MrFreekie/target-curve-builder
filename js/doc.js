@@ -25,8 +25,9 @@ export const LAYER_KINDS = {
   gain: "Gain",
 };
 
-const MAX_LAYERS = 50;
-const MAX_POINTS = 5000;
+/** Most layers a document may hold, and most points in one Points layer: loadDoc refuses more, so the editor stops there too. */
+export const MAX_LAYERS = 50;
+export const MAX_POINTS = 5000;
 /** Most points across every Points layer and the imported original together, so a hostile file can't make every edit slow. */
 export const MAX_TOTAL_POINTS = 20000;
 
@@ -316,10 +317,13 @@ export function loadDoc(obj) {
  */
 function readPoints(found, text) {
   const r = found.adapter.read(text);
-  if (r.points.length < 2) throw new Error("The file has fewer than 2 readable data rows.");
-  if (r.points.length > MAX_POINTS) throw new Error(`The file has more than ${MAX_POINTS} points.`);
   const warnings = [...r.warnings];
-  let points = r.points;
+  // A frequency of 0 Hz or below can't be drawn, exported or saved (loadDoc refuses it), so such a row is skipped here.
+  let points = r.points.filter((p) => p[0] > 0);
+  const bad = r.points.length - points.length;
+  if (bad) warnings.push(`Skipped ${bad} row${bad === 1 ? "" : "s"} with a frequency of 0 Hz or below.`);
+  if (points.length < 2) throw new Error("The file has fewer than 2 readable data rows.");
+  if (points.length > MAX_POINTS) throw new Error(`The file has more than ${MAX_POINTS} points.`);
   if (points.some((p, i) => i > 0 && p[0] <= points[i - 1][0])) {
     const sorted = points.map((p, i) => [p, i]).sort((a, b) => a[0][0] - b[0][0] || a[1] - b[1]).map(([p]) => p);
     const before = sorted.length;
@@ -382,6 +386,7 @@ export function addImportedLayer(doc, text, fileName = "") {
     points = points.map(([f, g]) => [f, g - ref]);
   }
   if (totalPoints(doc) + points.length > MAX_TOTAL_POINTS) throw new Error(`Adding this file would take the curve past ${MAX_TOTAL_POINTS} points in total. Delete a Points layer first.`);
+  if ((doc.layers ?? []).length >= MAX_LAYERS) throw new Error(`A curve holds at most ${MAX_LAYERS} layers. Delete a layer first.`);
   const next = JSON.parse(JSON.stringify(doc));
   const layer = { id: newId(), kind: "points", on: true, group: 1, points };
   const label = clean(fileName).replace(/\t/g, " ").trim().slice(0, 100);

@@ -4,7 +4,7 @@ import { getPref, setPref } from "./prefs.js";
 import { parseNum } from "./parse.js";
 import { FILTERS } from "./layers.js";
 import { visibleLayers } from "./curve.js";
-import { LAYER_KINDS, newLayer, totalPoints, MAX_TOTAL_POINTS } from "./doc.js";
+import { LAYER_KINDS, newLayer, totalPoints, MAX_TOTAL_POINTS, MAX_LAYERS, MAX_POINTS } from "./doc.js";
 import { WEIGHTINGS, SHAPES } from "./eq.js";
 import { qToBw, bwToQ } from "./bandwidth.js";
 
@@ -154,12 +154,16 @@ export function createLayersUi(app) {
     add.textContent = "Add point";
     add.addEventListener("click", () => {
       if (totalPoints(app.doc) >= MAX_TOTAL_POINTS) { showNotice([`No more points can be added: a curve holds at most ${MAX_TOTAL_POINTS} points in total.`]); return; }
+      if (l.points.length >= MAX_POINTS) { showNotice([`No more points can be added: a Points layer holds at most ${MAX_POINTS} points.`]); return; }
       const last = l.points[l.points.length - 1];
       const prev = l.points.length > 1 ? l.points[l.points.length - 2] : null;
       // New point: halfway (in log frequency) between the last two points, or an octave above the last.
       const hz = last ? (prev ? Math.sqrt(prev[0] * last[0]) : Math.min(last[0] * 2, 20000)) : 1000;
+      const free = (f) => f > 0 && !l.points.some((q) => q[0] === f);
       let newHz = Math.round(hz * 100) / 100;
-      while (l.points.some((q) => q[0] === newHz)) newHz = Math.round(newHz * 0.97 * 100) / 100; // keep frequencies unique
+      // keep frequencies unique; below about 0.1 Hz the 0.01 Hz rounding can't move, so give up and keep the exact value
+      for (let k = 0; !free(newHz) && k < 100; k++) newHz = Math.round(newHz * 0.97 * 100) / 100;
+      if (!free(newHz)) newHz = hz;
       l.points.push([newHz, last ? last[1] : 0]);
       l.points.sort((x, y) => x[0] - y[0]);
       rebuild({ row: l.points.findIndex((q) => q[0] === newHz), col: 0 });
@@ -515,7 +519,9 @@ export function createLayersUi(app) {
     $("add-kind").append(o);
   }
   $("btn-add").addEventListener("click", () => {
+    if (app.doc.layers.length >= MAX_LAYERS) { showNotice([`No more layers can be added: a curve holds at most ${MAX_LAYERS} layers.`]); return; }
     const l = newLayer($("add-kind").value);
+    if (l.points && totalPoints(app.doc) + l.points.length > MAX_TOTAL_POINTS) { showNotice([`No more points can be added: a curve holds at most ${MAX_TOTAL_POINTS} points in total.`]); return; }
     l.group = activeTab; // a layer added in a group's tab belongs to that group
     app.doc.layers.push(l);
     expanded.add(l.id);

@@ -116,7 +116,8 @@ export function deletePreset(name) {
 
 /** JSON text for a preset file. */
 export function presetToJson(doc) {
-  return JSON.stringify(doc, null, 2);
+  const { template: _trace, ...curve } = doc; // like saved presets and links, a preset file leaves out the reference trace
+  return JSON.stringify(curve, null, 2);
 }
 
 /**

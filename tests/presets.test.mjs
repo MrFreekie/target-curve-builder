@@ -244,3 +244,9 @@ test("storage: a corrupt entry inside the presets store gives null for it and le
   assert.equal(P.loadPreset("bad"), null);
   assert.ok(P.loadPreset("good"));
 });
+
+test("a preset file leaves out the reference trace (SPEC 8)", () => {
+  const d = { ...newDoc(), template: { name: "t", points: [[20, 0], [20000, 0]], offset: 0, smooth: 0, normalise: false, show: true } };
+  assert.equal("template" in JSON.parse(P.presetToJson(d)), false);
+  assert.equal(d.template.name, "t");
+});

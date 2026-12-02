@@ -142,3 +142,12 @@ test("the added layer works with invert and with the name suggestion", () => {
   for (const [f, g] of evaluate(doc)) close(g, -plain[f], 1e-6, `inverted at ${f}`);
   assert.match(suggestName(doc), /^[A-Za-z0-9._+-]+$/);
 });
+
+test("Add as a layer stops at the 50-layer limit, so the curve can still be saved and reloaded", () => {
+  const d = newDoc();
+  while (d.layers.length < 49) d.layers.push(newLayer("gain"));
+  const r = addImportedLayer(d, LA, "a.crv");
+  assert.equal(r.doc.layers.length, 50);
+  assert.doesNotThrow(() => loadDoc(JSON.parse(JSON.stringify(r.doc))));
+  assert.throws(() => addImportedLayer(r.doc, LA, "b.crv"), /at most 50 layers/);
+});

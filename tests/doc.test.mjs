@@ -381,3 +381,14 @@ test("loadDoc: every sample survives a JSON round trip and exports byte-identica
     assertBytesEqual(buf, Buffer.from(buildCrv(again).text, "utf8"), `reloaded ${name}`);
   }
 });
+
+test("an imported row at 0 Hz or below is skipped with a warning, so the curve still exports and survives a reload", () => {
+  const crv = "Line:\t2\r\nColor:\tffff0000\r\nShow:\t1\r\nType:\tTF\r\nTolerance:\t3\r\nUseTolerance:\t0\r\n\r\n0.000000\t1.000000\r\n-5\t2\r\n20.000000\t0.000000\r\n1000.000000\t3.000000\r\n";
+  const { doc, warnings } = docFromImport(crv, "z.crv");
+  assert.deepEqual(doc.original, [[20, 0], [1000, 3]]);
+  assert.ok(warnings.some((w) => /2 rows with a frequency of 0 Hz or below/.test(w)));
+  assert.equal(buildCrv(doc).ok, true);
+  const rows = buildCrv(doc).text.split("\r\n\r\n")[1].split("\r\n").filter(Boolean);
+  assert.ok(rows.every((r) => Number(r.split("\t")[0]) > 0), "the export brings no 0 Hz or negative row back");
+  assert.doesNotThrow(() => loadDoc(JSON.parse(JSON.stringify(doc))));
+});

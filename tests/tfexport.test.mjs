@@ -108,6 +108,31 @@ test("the layout survives saving and loading (autosave), stays aligned when rows
   assert.equal(cleanTf(null, 5, [0]), null);
 });
 
+test("a large transfer function text export (150 000 rows, under 5 MB) is read, not refused with a stack overflow", () => {
+  const lines = ["\tbig\t\t", "Frequency (Hz)\tMagnitude (dB)\tPhase (degrees)\tCoherence"];
+  for (let i = 1; i <= 150000; i++) lines.push(`${(i * 0.1).toFixed(6)}\t-3.00\t10.00\t0.90`);
+  const text = lines.join("\r\n") + "\r\n";
+  assert.ok(text.length < 5_000_000);
+  const r = parseTrace(text);
+  assert.ok(r.points.length > 2 && r.points.length <= 1200);
+  assert.equal(r.tf, undefined, "averaged on import, so no download");
+});
+
+test("a long trace whose rows all average into one 1/48-octave bin is refused, not kept with 1 point", () => {
+  const lines = [];
+  for (let i = 0; i < 1300; i++) lines.push(`${(1000 + i * 0.001).toFixed(4)}\t${i % 7}`);
+  assert.throws(() => parseTrace(lines.join("\n")), /at least 2 points/);
+});
+
+test("a layout the loader would drop (more than 8 columns) is not offered for download at import either", () => {
+  const head = ["\tMic\t\t", "Frequency (Hz)\tMagnitude (dB)\tPhase (degrees)\tCoherence\ta\tb\tc\td\te"];
+  const text = [...head, ...[20, 40, 80].map((f) => `${f.toFixed(6)}\t-3.00\t10.00\t0.90\t1\t2\t3\t4\t5`)].join("\r\n");
+  const r = parseTrace(text);
+  const saved = loadDoc(JSON.parse(JSON.stringify({ ...newDoc(), template: { name: "x", points: r.points, ...(r.tf ? { tf: r.tf } : {}) } })));
+  assert.equal(!!r.tf, !!saved.template.tf, "the download button is the same before and after a reload");
+  assert.equal(r.tf, undefined);
+});
+
 test("a trace too long to keep as it was can't be downloaded back", () => {
   const lines = ["\tbig\t\t", "Frequency (Hz)\tMagnitude (dB)\tPhase (degrees)\tCoherence"];
   for (let i = 1; i <= 1500; i++) lines.push(`${(i * 10).toFixed(6)}\t-3.00\t10.00\t0.90`);

@@ -1,5 +1,6 @@
 // The Presets dialog (built-in, saved in this browser, and JSON files) and the About pop-out.
 import * as presets from "./presets.js";
+import { crvFileName } from "./formats/smaart.js";
 
 /**
  * @param {object} app the context from app.js
