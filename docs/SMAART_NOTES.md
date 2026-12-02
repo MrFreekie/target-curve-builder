@@ -24,7 +24,7 @@ Layout copied from a Smaart "export ASCII" file of a transfer function trace (us
 - CRLF on every line, including one after the last row. No blank lines. Tabs between columns.
 - Line 1: TAB, trace name, TAB, TAB.
 - Line 2: `Frequency (Hz)`, `Magnitude (dB)`, `Phase (degrees)`, `Coherence` (tab-separated).
-- Rows: frequency with 6 decimals, then magnitude, phase and coherence with 2 decimals. Bins Smaart hasn't measured are written as `*` in all three data columns.
+- Rows: frequency with 6 decimals, then magnitude, phase and coherence with 2 decimals. Bins Smaart hasn't measured are written as `*` in all three data columns. They can come first (the lowest bins) or between measured rows. Download trace with target writes these lines back unchanged in their places (SPEC §10), so the file keeps every bin.
 - Frequencies in a measured trace follow Smaart's multi-time-window bins (1.464844 Hz steps at the bottom, widening upwards). Our export writes the curve's own output grid instead.
 - Our target-curve export writes phase `0.00` and coherence `1.00`. Not yet tested by loading it anywhere.
 

@@ -171,8 +171,9 @@ export function createImportUi(app, layersUi) {
   });
   $("tr-peak").addEventListener("change", () => { if (app.doc.template) { app.doc.template.peak = Number($("tr-peak").value); update(); } });
   $("tr-coh-on").addEventListener("change", () => { if (app.doc.template) { app.doc.template.cohOn = $("tr-coh-on").checked; update(); } });
-  bindNum("tr-coh", (n) => { if (app.doc.template) app.doc.template.cohMin = n; }, () => app.doc.template?.cohMin ?? 0.5, { check: (v) => v >= 0 && v <= 1 });
-  bindNum("tr-offset", (n) => { if (app.doc.template) app.doc.template.offset = n; }, () => app.doc.template?.offset ?? 0, { check: (v) => Math.abs(v) <= TRACE_OFFSET_LIMIT });
+  bindNum("tr-coh", (n) => { if (app.doc.template) app.doc.template.cohMin = n; }, () => app.doc.template?.cohMin ?? 0.5, { check: (v) => (v >= 0 && v <= 1 ? null : "Coherence must be between 0 and 1.") });
+  bindNum("tr-offset", (n) => { if (app.doc.template) app.doc.template.offset = n; }, () => app.doc.template?.offset ?? 0,
+    { check: (v) => (Math.abs(v) <= TRACE_OFFSET_LIMIT ? null : `Offset must be between -${TRACE_OFFSET_LIMIT} and +${TRACE_OFFSET_LIMIT} dB.`) });
   $("tr-subtract").addEventListener("change", () => setPref("tcb-trace-subtract", $("tr-subtract").checked ? "1" : "0"));
   $("tr-download").addEventListener("click", () => {
     const t = app.doc.template;

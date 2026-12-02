@@ -96,7 +96,7 @@ test("the layout survives saving and loading (autosave), stays aligned when rows
     (tf) => { tf.cells[1][1] = "<script>"; },
     (tf) => { tf.head = ["a\nb"]; },
     (tf) => { tf.head = new Array(9).fill("x"); },
-    (tf) => { tf.eol = "\r"; },
+    (tf) => { tf.eol = "\n\r"; }, // (lone CR is a real line ending and is kept: see reading.test.mjs)
     (tf) => { tf.dp = 99; },
     (tf) => { tf.cells[0] = ["1", "2"]; },
     (tf) => { tf.cells[2][0] = "1".repeat(30); },

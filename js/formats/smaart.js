@@ -55,11 +55,14 @@ export function exportFileName(name, ext) {
   return clean ? `${clean}${ext}` : "";
 }
 
-/** Parse the value of a known header key to a comparable form. */
+/**
+ * Parse the value of a known header key to a comparable form. Type is compared without case, as the reader decides
+ * TF or spectrum, so an unchanged "Type: tf" line is written back as read (SPEC 5.3).
+ */
 export function parseValue(key, value) {
   const v = String(value).trim();
   if (key === "color") return v.toLowerCase();
-  if (key === "type") return v;
+  if (key === "type") return v.toUpperCase();
   return Number(v);
 }
 
@@ -75,6 +78,25 @@ function canonicalLine(key, value) {
   }
 }
 
+const PLAIN_NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
+const COMMA_NUMBER = /^[-+]?\d+,\d+$/; // digits on both sides, so "100 ,0" (a space before a comma separator) is not mistaken for one
+
+/**
+ * Do the first two cells of a row (split on its other separators: tabs, spaces, semicolons) look like numbers written
+ * with decimal commas, such as "20,5" and "-3,25"? Such a row must not be read with the comma as a column separator
+ * (that would give 20 Hz and 5 dB). A row like "63,7" (one cell) is a comma-separated pair and is not matched.
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+export function isDecimalCommaPair(a, b) {
+  const numeric = (s) => PLAIN_NUMBER.test(s) || COMMA_NUMBER.test(s);
+  return numeric(a) && numeric(b) && (COMMA_NUMBER.test(a) || COMMA_NUMBER.test(b));
+}
+
+/** What to tell someone whose file uses decimal commas (the app doesn't convert locales). */
+export const DECIMAL_COMMA_MESSAGE = "This file seems to use decimal commas (such as 20,5). Export it with full stops as the decimal mark (20.5) and import it again.";
+
 /** Is this line a header line ("Key: value") rather than a data row? */
 function isHeaderLine(line) {
   // Split at the first colon and test the key on its own. (One regex over the whole line backtracked
@@ -89,15 +111,18 @@ function isHeaderLine(line) {
  * Keeps raw header text so an unchanged import can be written back byte for byte.
  * @param {string} text
  * @returns {{props: object, points: number[][], extraHeader: string[], lineEnding: string,
- *            trailingNewline: boolean, warnings: string[], kind: "tf"|"spectrum"}}
+ *            trailingNewline: boolean, warnings: string[], kind: "tf"|"spectrum", decimalCommas: number}}
+ *   `decimalCommas` counts the data rows skipped because they use decimal commas.
  */
 export function readCrv(text) {
   const warnings = [];
   let bom = false;
   if (text.charCodeAt(0) === 0xfeff) { bom = true; text = text.slice(1); }
-  const lineEnding = text.includes("\r\n") ? "\r\n" : "\n";
-  const trailingNewline = /\n$/.test(text);
-  const lines = text.split(/\r\n|\n/);
+  // CRLF, LF, a mix of the two, or lone CR (old Mac files). CRLF and LF files keep their endings on export; a file
+  // with lone CR endings is written back with CRLF, the Smaart default (a saved document holds only CRLF or LF).
+  const lineEnding = text.includes("\r\n") || (text.includes("\r") && !text.includes("\n")) ? "\r\n" : "\n";
+  const trailingNewline = /[\r\n]$/.test(text);
+  const lines = text.split(/\r\n|\r|\n/);
   if (trailingNewline) lines.pop();
 
   const rawHeader = [];
@@ -112,9 +137,12 @@ export function readCrv(text) {
 
   const points = [];
   let skipped = 0;
+  let decimalCommas = 0;
   for (; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
+    const cells = line.split(/[\t ]+/);
+    if (cells.length >= 2 && isDecimalCommaPair(cells[0], cells[1])) { skipped++; decimalCommas++; continue; } // "20,5<TAB>-3,25"
     const parts = line.split(/[\t ,]+/);
     const f = Number(parts[0]);
     const g = Number(parts[1]);
@@ -122,7 +150,10 @@ export function readCrv(text) {
       points.push([f, g]);
     } else skipped++;
   }
-  if (skipped) warnings.push(`Skipped ${skipped} data row${skipped === 1 ? "" : "s"} that could not be read.`);
+  if (skipped) {
+    const commas = !decimalCommas ? "" : ` (${decimalCommas === skipped ? (skipped === 1 ? "it seems" : "they seem") : `${decimalCommas} seem`} to use decimal commas, such as 20,5: export the file with full stops as the decimal mark)`;
+    warnings.push(`Skipped ${skipped} data row${skipped === 1 ? "" : "s"} that could not be read${commas}.`);
+  }
 
   const found = {};
   const extraHeader = [];
@@ -150,7 +181,7 @@ export function readCrv(text) {
     rawHeader: rawHeader.map((h) => ({ key: h.key, raw: h.raw, parsed: KNOWN.includes(h.key) ? parseValue(h.key, h.value) : null })),
   };
   // "band" is unknown to the TF writer but is kept in rawHeader/extraHeader for spectrum files.
-  return { props, points, extraHeader, lineEnding, trailingNewline, warnings, kind };
+  return { props, points, extraHeader, lineEnding, trailingNewline, warnings, kind, decimalCommas };
 }
 
 /**

@@ -73,12 +73,14 @@ test("presets: a saved preset leaves the reference trace out, and a full or bloc
   assert.equal("template" in JSON.parse(store.get("tcb-presets")).p, false);
   assert.equal(presets.storageFailure(), null);
   assert.ok(d.template, "the document being edited keeps its trace");
+  // a document that loads back, so the save gets as far as storage (autosave refuses one that wouldn't load)
+  const loadable = JSON.stringify(newDoc());
   globalThis.localStorage.setItem = () => { const e = new Error("full"); e.name = "QuotaExceededError"; throw e; };
-  assert.equal(presets.autosave("{}"), false);
+  assert.equal(presets.autosave(loadable), false);
   assert.equal(presets.storageFailure(), "full");
   assert.match(presets.storageProblemText(), /full/);
   globalThis.localStorage.setItem = () => { throw new Error("denied"); };
-  assert.equal(presets.autosave("{}"), false);
+  assert.equal(presets.autosave(loadable), false);
   assert.equal(presets.storageFailure(), "blocked");
   assert.match(presets.storageProblemText(), /blocking/);
   presets.clearAutosave();

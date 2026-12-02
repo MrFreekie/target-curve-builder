@@ -41,7 +41,8 @@ const pipe = (bytes, transform, limit) => collect(new Blob([bytes]).stream().pip
 
 /**
  * Pack a document into link text. The imported original, its header and any reference trace are left out: a link
- * is for the curve you built, and those can be large.
+ * is for the curve you built, and those can be large. A link that decodeShare would refuse (too long, or a curve that
+ * fails validation) is never made: this throws a readable Error instead.
  * @param {object} doc
  * @returns {Promise<string>} the text to put after "#d="
  */
@@ -51,9 +52,13 @@ export async function encodeShare(doc) {
   slim.originalProps = null;
   delete slim.template;
   if (slim.grid?.mode === "original") slim.grid.mode = "resample"; // that grid needs the original
-  const json = JSON.stringify({ v: 1, doc: slim });
-  const packed = await pipe(new TextEncoder().encode(json), new CompressionStream("deflate-raw"), MAX_SHARE_JSON);
-  return toBase64Url(packed);
+  try { loadDoc(JSON.parse(JSON.stringify(slim))); } catch (e) { throw new Error(`This curve can't be opened from a link: ${e.message}`); }
+  const tooLarge = (what) => new Error(`This curve is too large for a link (${what}). Use Presets > Save preset as JSON to share it as a file instead.`);
+  const bytes = new TextEncoder().encode(JSON.stringify({ v: 1, doc: slim }));
+  if (bytes.length > MAX_SHARE_JSON) throw tooLarge(`over ${MAX_SHARE_JSON.toLocaleString("en-GB")} bytes of data`);
+  const text = toBase64Url(await pipe(bytes, new CompressionStream("deflate-raw"), Infinity));
+  if (text.length > MAX_SHARE_CHARS) throw tooLarge(`${text.length.toLocaleString("en-GB")} characters; a link can hold ${MAX_SHARE_CHARS.toLocaleString("en-GB")}`);
+  return text;
 }
 
 /**

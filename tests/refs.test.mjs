@@ -5,7 +5,7 @@ import { newDoc, newLayer, loadDoc, isBlank } from "../js/doc.js";
 import { writePlainText } from "../js/formats/plain-text.js";
 import { getAdapter } from "../js/formats/index.js";
 import { parseTrace, traceCurve, MAX_TRACE_POINTS } from "../js/trace.js";
-import { encodeShare, decodeShare, MAX_SHARE_JSON } from "../js/share.js";
+import { encodeShare, decodeShare, MAX_SHARE_JSON, MAX_SHARE_CHARS } from "../js/share.js";
 import { buildCrv } from "../js/build.js";
 
 const bellDoc = (extra = {}) => {
@@ -151,4 +151,25 @@ test("share links: bad, hostile and oversized links are refused with a readable 
   const proto = await decodeShare(await enc({ v: 1, doc: { version: 1, layers: [], __proto__: { polluted: 1 }, props: JSON.parse('{"__proto__":{"polluted":1}}') } }));
   assert.equal({}.polluted, undefined);
   assert.equal(proto.layers.length, 0);
+});
+
+test("share links: a curve too large for a link is refused when making the link, never handed out unopenable", async () => {
+  // 20 000 points of incompressible values (a fixed pseudo-random sequence) pack to well over MAX_SHARE_CHARS
+  let seed = 12345;
+  const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const d = newDoc();
+  d.layers = [];
+  for (let k = 0; k < 4; k++) {
+    const l = newLayer("points");
+    l.points = Array.from({ length: 5000 }, (_, i) => [Number((20 + i * 4 + k + rand()).toFixed(6)), Number((rand() * 40 - 20).toFixed(6))]);
+    d.layers.push(l);
+  }
+  assert.doesNotThrow(() => loadDoc(JSON.parse(JSON.stringify(d))), "the curve itself is valid");
+  await assert.rejects(() => encodeShare(d), (e) => /too large for a link/.test(e.message) && /Save preset as JSON/.test(e.message));
+  // a curve that fits still makes a link that opens
+  d.layers = d.layers.slice(0, 1);
+  d.layers[0].points = d.layers[0].points.slice(0, 500);
+  const text = await encodeShare(d);
+  assert.ok(text.length <= MAX_SHARE_CHARS);
+  assert.equal((await decodeShare(text)).layers[0].points.length, 500);
 });

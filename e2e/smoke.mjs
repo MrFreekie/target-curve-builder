@@ -176,6 +176,41 @@ try {
     assert.deepEqual(r, { afterUndo: "3", invalid: "true", afterBlur: "3" });
   });
 
+  await test("a layer value a reload would refuse (Bell Q 100, pivot 0) is refused with a reason, and the curve survives a reload", async () => {
+    await open("/?fresh");
+    const r = await run(`const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const box = (start) => { const l = [...document.querySelectorAll("#layers label")].find(x => x.textContent.startsWith(start)); return document.getElementById(l.htmlFor); };
+      const msg = (i) => { const m = i.dataset.msg && document.getElementById(i.dataset.msg); return m && !m.hidden ? m.textContent : ""; };
+      document.getElementById("add-kind").value = "bell"; document.getElementById("btn-add").click(); await wait(150);
+      const q = box("Q (0.1"); q.value = "100"; q.dispatchEvent(new Event("input", { bubbles: true })); await wait(100);
+      const bellTitle = [...document.querySelectorAll("#layers .title")].map(t => t.textContent).find(t => /Bell/.test(t));
+      const qState = { invalid: q.getAttribute("aria-invalid"), msg: msg(q), described: (q.getAttribute("aria-describedby") || "").includes(q.dataset.msg) };
+      q.dispatchEvent(new Event("blur")); const qBack = q.value; const qMsgGone = msg(q) === "";
+      document.getElementById("add-kind").value = "lfTilt"; document.getElementById("btn-add").click(); await wait(150);
+      const pivots = [...document.querySelectorAll("#layers label")].filter(x => x.textContent === "Pivot (Hz)").map(l => document.getElementById(l.htmlFor));
+      const pv = pivots.at(-1); pv.value = "0"; pv.dispatchEvent(new Event("input", { bubbles: true })); await wait(100);
+      const pState = { invalid: pv.getAttribute("aria-invalid"), msg: msg(pv) };
+      const tol = document.getElementById("p-tol"); tol.value = "5000"; tol.dispatchEvent(new Event("input", { bubbles: true }));
+      const tState = { invalid: tol.getAttribute("aria-invalid"), msg: msg(tol) }; tol.dispatchEvent(new Event("blur"));
+      const n = document.getElementById("p-name"); n.value = "Survives"; n.dispatchEvent(new Event("input", { bubbles: true })); await wait(600);
+      return { bellTitle, qState, qBack, qMsgGone, pState, tState, notice: document.getElementById("notice").textContent };`);
+    assert.match(r.bellTitle, /Q 1 /, "the stored Q is unchanged");
+    assert.equal(r.qState.invalid, "true");
+    assert.match(r.qState.msg, /Q must be between 0\.1 and 50/);
+    assert.ok(r.qState.described, "the message is linked to the box");
+    assert.deepEqual([r.qBack, r.qMsgGone], ["1", true]);
+    assert.equal(r.pState.invalid, "true");
+    assert.match(r.pState.msg, /greater than 0 Hz/);
+    assert.equal(r.tState.invalid, "true");
+    assert.match(r.tState.msg, /between -1000 and 1000/);
+    assert.doesNotMatch(r.notice, /Autosave/);
+    await open("/");
+    const back = await run(`return { name: document.getElementById("p-name").value, titles: [...document.querySelectorAll("#layers .title")].map(t => t.textContent).join("|") };`);
+    assert.equal(back.name, "Survives");
+    assert.match(back.titles, /Bell .*Q 1 /);
+    await open("/?fresh");
+  });
+
   await test("a shared link opens on a blank page, and asks first when a curve is open", async () => {
     await open("/?fresh");
     const r = await run(`const share = await import("/js/share.js"); const doc = await import("/js/doc.js");

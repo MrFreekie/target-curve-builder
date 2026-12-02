@@ -1,10 +1,10 @@
 // The Layers panel: the group tabs and eyes, each layer's row and editor, the points table, the ghost stripes and the
 // Add layer control. Owns which tab is open. Everything it changes goes through the document (app.doc) and update().
 import { getPref, setPref } from "./prefs.js";
-import { parseNum } from "./parse.js";
-import { FILTERS } from "./layers.js";
+import { parseNum, setProblem, numberProblem } from "./parse.js";
+import { FILTERS, LAYER_LIMITS } from "./layers.js";
 import { visibleLayers } from "./curve.js";
-import { LAYER_KINDS, newLayer, totalPoints, MAX_TOTAL_POINTS, MAX_LAYERS, MAX_POINTS } from "./doc.js";
+import { LAYER_KINDS, newLayer, totalPoints, MAX_TOTAL_POINTS, MAX_LAYERS, MAX_POINTS, layerValueProblem } from "./doc.js";
 import { WEIGHTINGS, SHAPES } from "./eq.js";
 import { qToBw, bwToQ } from "./bandwidth.js";
 
@@ -34,20 +34,26 @@ export function createLayersUi(app) {
     input.placeholder = placeholder;
     input.value = value === null || value === undefined ? "" : String(value);
     let lastGood = input.value;
+    wrap.append(lab, input);
     input.addEventListener("input", () => {
       const raw = input.value.trim();
-      const n = parseNum(raw);
-      if (raw === "" && optional) { input.removeAttribute("aria-invalid"); onSet(null); }
-      else if (Number.isFinite(n) && (!check || check(n))) { input.removeAttribute("aria-invalid"); onSet(n); }
-      else { input.setAttribute("aria-invalid", "true"); return; }
+      const empty = raw === "" && optional;
+      const problem = numberProblem(parseNum(raw), check);
+      setProblem(input, empty ? null : problem);
+      if (!empty && problem) return; // a refused value is never stored, so the autosave always opens again
+      onSet(empty ? null : parseNum(raw));
       lastGood = input.value;
       update();
     });
     input.addEventListener("blur", () => {
-      if (input.getAttribute("aria-invalid")) { input.value = lastGood; input.removeAttribute("aria-invalid"); }
+      if (input.getAttribute("aria-invalid")) { input.value = lastGood; setProblem(input, null); }
     });
-    wrap.append(lab, input);
     return wrap;
+  }
+
+  /** A number box for `key` of layer `l`, refusing anything loadDoc would refuse (the same checks, from doc.js). */
+  function layerNum(l, label, key, opts = {}) {
+    return numField(label, l[key], (v) => { l[key] = v; }, { ...opts, check: (n) => layerValueProblem(l, key, n) });
   }
 
   function selectField(label, options, value, onSet) {
@@ -116,17 +122,18 @@ export function createLayersUi(app) {
           input.inputMode = "decimal";
           input.value = String(p[idx]);
           input.setAttribute("aria-label", `Point ${i + 1} ${label}`);
+          td.append(input);
           input.addEventListener("input", () => {
             const n = parseNum(input.value);
-            if (!Number.isFinite(n) || (idx === 0 && n <= 0)) { input.setAttribute("aria-invalid", "true"); return; }
-            input.removeAttribute("aria-invalid");
+            const problem = numberProblem(n, (v) => (idx === 0 && !(v > 0) ? "Frequency must be greater than 0 Hz." : null));
+            setProblem(input, problem);
+            if (problem) return;
             p[idx] = n;
             update();
           });
           input.addEventListener("blur", () => {
-            if (input.getAttribute("aria-invalid")) { input.value = String(p[idx]); input.removeAttribute("aria-invalid"); }
+            if (input.getAttribute("aria-invalid")) { input.value = String(p[idx]); setProblem(input, null); }
           });
-          td.append(input);
           return td;
         };
         const del = document.createElement("td");
@@ -176,27 +183,31 @@ export function createLayersUi(app) {
   function layerBody(l) {
     const body = document.createElement("div");
     body.className = "layer-body";
-    const set = (key) => (v) => { l[key] = v; };
+    const num = (label, key, opts) => layerNum(l, label, key, opts);
     switch (l.kind) {
       case "points": body.append(pointsEditor(l)); break;
       case "lfTilt":
-        body.append(numField("dB per octave", l.dbPerOct, set("dbPerOct")), numField("Pivot (Hz)", l.pivot, set("pivot")),
-          numField("Floor (Hz, optional)", l.floor, set("floor"), { optional: true, placeholder: "none" }));
+        body.append(num("dB per octave", "dbPerOct"), num("Pivot (Hz)", "pivot"),
+          num("Floor (Hz, optional)", "floor", { optional: true, placeholder: "none" }));
         break;
       case "fullTilt":
-        body.append(numField("dB per octave", l.dbPerOct, set("dbPerOct")), numField("Pivot (Hz)", l.pivot, set("pivot")));
+        body.append(num("dB per octave", "dbPerOct"), num("Pivot (Hz)", "pivot"));
         break;
       case "hfTilt":
-        body.append(numField("dB per octave", l.dbPerOct, set("dbPerOct")), numField("Corner (Hz)", l.corner, set("corner")));
+        body.append(num("dB per octave", "dbPerOct"), num("Corner (Hz)", "corner"));
         break;
-      case "gain": body.append(numField("Level (dB)", l.db, set("db"))); break;
+      case "gain": body.append(num("Level (dB)", "db")); break;
       case "bell": {
         // Width can be entered as Q or as bandwidth in octaves between the half-gain points; the layer stores Q.
         const asBw = qMode === "bw";
+        const toQ = (n) => Number(bwToQ(n).toPrecision(6));
+        const [qLo, qHi] = LAYER_LIMITS.q;
+        const bwProblem = (n) => (n > 0 && layerValueProblem(l, "q", toQ(n)) === null ? null
+          : `Bandwidth must be between ${Number(qToBw(qHi).toPrecision(2))} and ${Number(qToBw(qLo).toPrecision(3))} octaves.`);
         const width = asBw
-          ? numField("Bandwidth (octaves, 0.03 notch to 6.7 wide)", Number(qToBw(l.q).toPrecision(4)), (n) => { l.q = Number(bwToQ(n).toPrecision(6)); }, { check: (n) => n > 0 })
-          : numField("Q (0.1 wide to 50 notch)", l.q, set("q"));
-        body.append(numField("Gain (± dB, up to 60)", l.db, set("db")), numField("Centre frequency (Hz)", l.fc, set("fc")),
+          ? numField("Bandwidth (octaves, 0.03 notch to 6.7 wide)", Number(qToBw(l.q).toPrecision(4)), (n) => { l.q = toQ(n); }, { check: bwProblem })
+          : num("Q (0.1 wide to 50 notch)", "q");
+        body.append(num("Gain (± dB, up to 60)", "db"), num("Centre frequency (Hz)", "fc"),
           selectField("Enter width as", [["q", "Q"], ["bw", "Bandwidth (octaves)"]], qMode, (v) => {
             qMode = v;
             setPref("tcb-qmode", v);
@@ -205,20 +216,20 @@ export function createLayersUi(app) {
         break;
       }
       case "hill":
-        body.append(numField("Height (± dB, up to 60)", l.db, set("db")), numField("Centre frequency (Hz)", l.fc, set("fc")),
-          numField("Width at half height (octaves)", l.width, set("width")));
+        body.append(num("Height (± dB, up to 60)", "db"), num("Centre frequency (Hz)", "fc"),
+          num("Width at half height (octaves)", "width"));
         break;
       case "rHpf":
       case "rLpf":
-        body.append(numField("Corner frequency (Hz)", l.fc, set("fc")), numField("Q (0.707 flat, higher peaks)", l.q, set("q")));
+        body.append(num("Corner frequency (Hz)", "fc"), num("Q (0.707 flat, higher peaks)", "q"));
         break;
       case "mesa":
         body.append(
-          numField("Gain (± dB, up to 60)", l.db, set("db")),
-          numField("Lower edge, half-gain point (Hz)", l.fLow, set("fLow")),
-          numField("Upper edge, half-gain point (Hz)", l.fHigh, set("fHigh")),
-          numField("Lower flank width (octaves)", l.wLow, set("wLow"), { check: (n) => n > 0 }),
-          numField("Upper flank width (octaves)", l.wHigh, set("wHigh"), { check: (n) => n > 0 }),
+          num("Gain (± dB, up to 60)", "db"),
+          num("Lower edge, half-gain point (Hz)", "fLow"),
+          num("Upper edge, half-gain point (Hz)", "fHigh"),
+          num("Lower flank width (octaves)", "wLow"),
+          num("Upper flank width (octaves)", "wHigh"),
         );
         {
           const note = document.createElement("p");
@@ -230,19 +241,19 @@ export function createLayersUi(app) {
       case "shape":
         body.append(
           selectField("Shape", Object.entries(SHAPES).map(([id, sh]) => [id, sh.label]), l.shape, (v) => { l.shape = v; update(); renderLayers([l.id, "toggle"]); }),
-          numField("Height (± dB, up to 60)", l.db, set("db")),
-          numField("Centre frequency (Hz)", l.fc, set("fc")),
-          numField("Width at the base (octaves)", l.width, set("width")),
+          num("Height (± dB, up to 60)", "db"),
+          num("Centre frequency (Hz)", "fc"),
+          num("Width at the base (octaves)", "width"),
         );
-        if (l.shape === "trapezoid") body.append(numField("Flat top (0 = pyramid, up to 0.99)", l.flat ?? 0.5, set("flat")));
-        if (SHAPES[l.shape]?.countLabel) body.append(numField(`${SHAPES[l.shape].countLabel} (${l.shape === "stairs" ? "2 to 16" : "0.5 to 16"})`, l.count ?? 3, set("count")));
+        if (l.shape === "trapezoid") body.append(numField("Flat top (0 = pyramid, up to 0.99)", l.flat ?? 0.5, (v) => { l.flat = v; }, { check: (n) => layerValueProblem(l, "flat", n) }));
+        if (SHAPES[l.shape]?.countLabel) body.append(numField(`${SHAPES[l.shape].countLabel} (${l.shape === "stairs" ? "2 to 16" : "0.5 to 16"})`, l.count ?? 3, (v) => { l.count = v; }, { check: (n) => layerValueProblem(l, "count", n) }));
         break;
       case "weighting":
         body.append(selectField("Curve", Object.entries(WEIGHTINGS).map(([id, w]) => [id, w.label]), l.curve, (v) => { l.curve = v; update(); renderLayers([l.id, "toggle"]); }));
         break;
       default: {
-        if (l.kind === "subBoost" || l.kind === "hiShelf") body.append(numField("Boost (± dB)", l.db, set("db")));
-        body.append(numField(l.kind === "subBoost" ? "Low-pass corner (Hz)" : l.kind === "hiShelf" ? "High-pass corner (Hz)" : "Corner frequency (Hz)", l.fc, set("fc")));
+        if (l.kind === "subBoost" || l.kind === "hiShelf") body.append(num("Boost (± dB)", "db"));
+        body.append(num(l.kind === "subBoost" ? "Low-pass corner (Hz)" : l.kind === "hiShelf" ? "High-pass corner (Hz)" : "Corner frequency (Hz)", "fc"));
         const slopeHost = document.createElement("div");
         const fillSlope = () => {
           slopeHost.replaceChildren(selectField("Slope (dB/oct)",

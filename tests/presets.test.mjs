@@ -164,7 +164,7 @@ test("storage: preset names like __proto__ and constructor do not throw or pollu
 
 function allCallsSafe(label) {
   assert.doesNotThrow(() => {
-    assert.equal(P.autosave("{}"), false, `${label}: autosave returns false`);
+    assert.equal(P.autosave(JSON.stringify(newDoc())), false, `${label}: autosave returns false`);
     assert.equal(P.loadAutosave(), null, `${label}: loadAutosave null`);
     assert.equal(P.savePreset("a", newDoc()), false, `${label}: savePreset false`);
     assert.equal(P.loadPreset("a"), null, `${label}: loadPreset null`);
@@ -199,7 +199,8 @@ test("storage: setItem quota error returns false and reads still work", () => {
     ...memoryStorage(),
     setItem() { const e = new Error("full"); e.name = "QuotaExceededError"; throw e; },
   });
-  assert.equal(P.autosave("{}"), false);
+  assert.equal(P.autosave(JSON.stringify(newDoc())), false);
+  assert.equal(P.storageFailure(), "full");
   assert.equal(P.savePreset("a", newDoc()), false);
   assert.equal(P.loadAutosave(), null);
   assert.deepEqual(P.listPresets(), []);

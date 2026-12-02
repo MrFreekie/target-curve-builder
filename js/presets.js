@@ -27,13 +27,16 @@ function write(key, value) {
   }
 }
 
-/** Why the last save failed: "full", "blocked", or null if it worked. */
+/** Why the last save failed: "full", "blocked", "invalid" (the curve wouldn't open again, so it wasn't saved), or null if it worked. */
 export function storageFailure() {
   return lastFailure;
 }
 
+let invalidReason = "";
+
 /** A sentence for a failed save, naming the real cause. */
 export function storageProblemText() {
+  if (lastFailure === "invalid") return `this curve couldn't be opened again (${invalidReason}), so the last good autosave was kept`;
   return lastFailure === "full" ? "this browser's storage for the site is full. Delete some saved presets" : "this browser is blocking storage for the site";
 }
 
@@ -44,8 +47,18 @@ export function clearAutosave() {
   } catch { /* storage unavailable */ }
 }
 
-/** Save the current document JSON text. Returns false if storage isn't available. */
+/**
+ * Save the current document JSON text. Returns false if storage isn't available, or if the document wouldn't load
+ * back (then the previous autosave is left as it was, so a bad value can never cost the whole curve on reload).
+ */
 export function autosave(json) {
+  try {
+    loadDoc(JSON.parse(json));
+  } catch (e) {
+    lastFailure = "invalid";
+    invalidReason = e instanceof SyntaxError ? "it isn't readable" : e.message;
+    return false;
+  }
   return write(AUTOSAVE_KEY, json);
 }
 

@@ -2,6 +2,7 @@
 // Pure: no DOM. Reads Smaart .crv files and any text with a frequency and a level on each line, and applies
 // smoothing, an offset and a 0 dB at 1 kHz option for display.
 import { detectFormat } from "./formats/index.js";
+import { isDecimalCommaPair, DECIMAL_COMMA_MESSAGE } from "./formats/smaart.js";
 import { round6 } from "./curve.js";
 
 /** Most points a trace keeps. A longer one (an FFT export) is averaged into 1/48-octave bins on import. */
@@ -51,16 +52,22 @@ export function parseTrace(text) {
   } else {
     raw = [];
     const lines = text.split(/\r\n|\r|\n/);
-    const rows = []; // [freq, level, the row's cells as written]
-    for (const line of lines) {
+    const rows = []; // [freq, level, the row's cells as written, its line number]
+    let commas = 0;
+    for (const [li, line] of lines.entries()) {
       const t = line.trim();
       if (!t || /^(\*|#|;|\/\/)/.test(t)) continue;
+      const cells = t.split(/[\t ;]+/);
+      if (cells.length >= 2 && isDecimalCommaPair(cells[0], cells[1])) { commas++; continue; } // "20,5;-3,2" is not 20 Hz, 5 dB
       const parts = t.split(/[\t ;,]+/);
       if (parts.length < 2 || !NUMBER.test(parts[0]) || !NUMBER.test(parts[1])) continue;
-      rows.push([Number(parts[0]), Number(parts[1]), t.split("\t")]);
+      rows.push([Number(parts[0]), Number(parts[1]), t.split("\t"), li]);
     }
+    if (commas && rows.length < 2) throw new Error(DECIMAL_COMMA_MESSAGE);
+    if (commas) warnings.push(`${commas} row${commas === 1 ? "" : "s"} seem${commas === 1 ? "s" : ""} to use decimal commas (such as 20,5), so ${commas === 1 ? "it was" : "they were"} left out. Export the file with full stops as the decimal mark.`);
     raw = rows;
     tf = readTfLayout(lines, rows, text);
+    if (tf) tf.lines = lines;
   }
   const good = raw.filter(([f, g]) => Number.isFinite(f) && f > 0 && Number.isFinite(g));
   if (good.length < raw.length) warnings.push(`${raw.length - good.length} rows were skipped (no positive frequency or level).`);
@@ -69,8 +76,17 @@ export function parseTrace(text) {
   if (kept.length < good.length) warnings.push(`${good.length - kept.length} rows with a repeated frequency were dropped.`);
   if (kept.length < 2) throw new Error("No frequency and level pairs were found. A trace needs at least 2 rows of Hz and dB.");
   let points = kept.map((p) => [p[0], p[1]]);
-  // the same checks a saved trace gets on loading (cleanTf), so a layout kept now is still kept after a reload
-  if (tf) tf = cleanTf({ ...tf, cells: kept.map((p) => p[2]) }, kept.length, kept.map((_, i) => i));
+  if (tf) {
+    // Every line below the header that isn't a kept data row (an unmeasured "*" bin, a 0 Hz row, a repeated frequency,
+    // a blank or comment line) is written back as it is, at the same place, so the download has the file's own layout.
+    const { start, lines, ...layout } = tf;
+    const keptLines = new Set(kept.map((p) => p[3]));
+    const body = lines.slice(start);
+    if (/[\r\n]$/.test(text)) body.pop(); // the empty "line" after the final line ending
+    const extra = body.flatMap((line, j) => (keptLines.has(start + j) ? [] : [[j, line]]));
+    // the same checks a saved trace gets on loading (cleanTf), so a layout kept now is still kept after a reload
+    tf = cleanTf({ ...layout, cells: kept.map((p) => p[2]), extra }, kept.length, kept.map((_, i) => i));
+  }
   if (points.length > MAX_TRACE_POINTS) {
     const before = points.length;
     points = binTo48(points);
@@ -83,25 +99,56 @@ export function parseTrace(text) {
 
 /** The most header lines kept to write a download back out. */
 const MAX_HEAD_LINES = 4;
+/** Line endings a download can be written with: the one the file came in with. */
+const LINE_ENDINGS = ["\r\n", "\n", "\r"];
+
+/** The file's line ending: CRLF if it has any, else lone CR (old Mac) if it has no LF, else LF. */
+function lineEndingOf(text) {
+  return text.includes("\r\n") ? "\r\n" : text.includes("\r") && !text.includes("\n") ? "\r" : "\n";
+}
+
+/** The column header row of a transfer function text export: "Frequency (Hz)", tab, "Magnitude (dB)"... */
+const TF_HEADER = /^\s*frequency\b[^\t]*\t\s*magnitude\b/i;
 
 /**
  * Recognise a Smaart transfer function text export: a header row that starts "Frequency (Hz)", "Magnitude (dB)",
- * then every data row has the same tab-separated columns (phase, coherence...). Returns what is needed to write the
- * file back out in the same layout, or null for any other text.
+ * then every data row has the same tab-separated columns (phase, coherence...). Lines between the header and the data
+ * (unmeasured "*" bins) are allowed. Returns what is needed to write the file back out in the same layout, with `start`
+ * (the first line below the header), or null for any other text.
  */
 function readTfLayout(lines, rows, text) {
   if (rows.length < 2) return null;
   const cols = rows[0][2].length;
   if (cols < 3 || !rows.every((r) => r[2].length === cols && r[2].every((c) => NUMBER.test(c.trim())))) return null;
-  const first = lines.findIndex((l) => l.trim() === rows[0][2].join("\t"));
-  if (first < 1) return null;
-  const head = lines.slice(Math.max(0, first - MAX_HEAD_LINES), first);
-  const header = head.at(-1) ?? "";
-  if (!/^\s*frequency\b[^\t]*\t\s*magnitude\b/i.test(header)) return null;
+  let h = rows[0][3] - 1;
+  while (h >= 0 && !TF_HEADER.test(lines[h])) h--;
+  if (h < 0) return null;
+  const header = lines[h];
   if (header.split("\t").length !== cols) return null;
+  const head = lines.slice(Math.max(0, h + 1 - MAX_HEAD_LINES), h + 1);
   // a loop, not Math.max(...rows): a long FFT export has more rows than a function call can take as arguments
   const dp = Math.min(6, rows.reduce((m, r) => Math.max(m, (r[2][1].trim().split(".")[1] ?? "").length), 0));
-  return { head, dp, eol: text.includes("\r\n") ? "\r\n" : "\n", cells: [] };
+  return { head, dp, eol: lineEndingOf(text), cells: [], start: h + 1 };
+}
+
+/** A line written back as it was read: short, and no control characters other than tabs. */
+function plainLine(s) {
+  return typeof s === "string" && s.length <= 200 && !/[\u0000-\u0008\u000a-\u001f\u007f]/.test(s);
+}
+
+/**
+ * Check the pass-through lines of a saved layout: [[place in the body, the line as read], ...], places strictly
+ * increasing and inside the body (`total` lines). Returns a copy, or null when anything is off.
+ */
+function cleanExtra(extra, total) {
+  if (extra === undefined) return [];
+  if (!Array.isArray(extra) || extra.length > MAX_TRACE_POINTS) return null;
+  let last = -1;
+  for (const x of extra) {
+    if (!Array.isArray(x) || x.length !== 2 || !Number.isInteger(x[0]) || x[0] <= last || x[0] >= total || !plainLine(x[1])) return null;
+    last = x[0];
+  }
+  return extra.map((x) => [x[0], x[1]]);
 }
 
 /**
@@ -114,20 +161,29 @@ function readTfLayout(lines, rows, text) {
 export function cleanTf(tf, count, keep) {
   if (tf === null || typeof tf !== "object" || !Array.isArray(tf.head) || !Array.isArray(tf.cells)) return null;
   if (tf.head.length < 1 || tf.head.length > MAX_HEAD_LINES || tf.cells.length !== count) return null;
-  if (!tf.head.every((h) => typeof h === "string" && h.length <= 200 && !/[\u0000-\u0008\u000a-\u001f\u007f]/.test(h))) return null;
-  if (!Number.isInteger(tf.dp) || tf.dp < 0 || tf.dp > 6 || (tf.eol !== "\r\n" && tf.eol !== "\n")) return null;
+  if (!tf.head.every(plainLine)) return null;
+  if (!Number.isInteger(tf.dp) || tf.dp < 0 || tf.dp > 6 || !LINE_ENDINGS.includes(tf.eol)) return null;
   const width = tf.cells[0]?.length;
   if (!(width >= 3 && width <= 8)) return null;
   const ok = tf.cells.every((c) => Array.isArray(c) && c.length === width && c.every((s) => typeof s === "string" && s.length <= 24 && NUMBER.test(s.trim())));
   if (!ok) return null;
-  return { head: tf.head.slice(), dp: tf.dp, eol: tf.eol, cells: keep.map((i) => tf.cells[i].map((s) => s.trim())) };
+  const extra = cleanExtra(tf.extra, count + (Array.isArray(tf.extra) ? tf.extra.length : 0));
+  if (!extra) return null;
+  return {
+    head: tf.head.slice(),
+    dp: tf.dp,
+    eol: tf.eol,
+    cells: keep.map((i) => tf.cells[i].map((s) => s.trim())),
+    ...(extra.length ? { extra } : {}),
+  };
 }
 
 /**
  * Write a transfer function text trace back out with the target curve combined into its magnitude column, in the
- * same layout as the file it came from (same header lines, same columns, phase and coherence untouched).
+ * same layout as the file it came from (same header lines, same columns, phase and coherence untouched, and the lines
+ * that aren't data rows written back unchanged in their places).
  * The trace is as drawn: smoothed, normalised and offset. `target[i]` is the target's level in dB at points[i].
- * @param {{points: number[][], tf: {head: string[], dp: number, eol: string, cells: string[][]}, offset?: number, smooth?: number, normalise?: boolean}} t
+ * @param {{points: number[][], tf: {head: string[], dp: number, eol: string, cells: string[][], extra?: Array<[number, string]>}, offset?: number, smooth?: number, normalise?: boolean}} t
  * @param {number[]} target dB, one per trace point
  * @param {boolean} subtract true gives trace - target (for a processor that inverts the trace); false gives trace + target
  * @returns {string}
@@ -137,14 +193,21 @@ export function traceWithTarget(t, target, subtract = true) {
   if (!tf || tf.cells.length !== t.points.length || target.length !== t.points.length) throw new Error("This trace has no layout to write back out.");
   const drawn = traceCurve(t);
   const sign = subtract ? -1 : 1;
-  const out = tf.head.slice();
-  tf.cells.forEach((cells, i) => {
+  const data = tf.cells.map((cells, i) => {
     const db = drawn[i][1] + sign * target[i];
     if (!Number.isFinite(db)) throw new Error("The target gave a value that can't be written.");
     const text = db.toFixed(tf.dp);
-    out.push([cells[0], /^-0(\.0*)?$/.test(text) ? text.slice(1) : text, ...cells.slice(2)].join("\t"));
+    return [cells[0], /^-0(\.0*)?$/.test(text) ? text.slice(1) : text, ...cells.slice(2)].join("\t");
   });
-  return out.join(tf.eol) + tf.eol;
+  // the lines that aren't data rows ("*" bins, a 0 Hz row, a repeated frequency) go back where they were
+  const body = [];
+  let d = 0;
+  for (const [pos, line] of tf.extra ?? []) {
+    while (body.length < pos && d < data.length) body.push(data[d++]);
+    body.push(line);
+  }
+  while (d < data.length) body.push(data[d++]);
+  return [...tf.head, ...body].join(tf.eol) + tf.eol;
 }
 
 /** Level at log2-frequency `x` on the trace (a straight line between its points against log frequency; flat beyond its ends). */

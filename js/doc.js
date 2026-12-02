@@ -3,7 +3,7 @@
 import { FILTERS, LAYER_LIMITS, interpPoints } from "./layers.js";
 import { WEIGHTINGS, SHAPES } from "./eq.js";
 import { detectFormat } from "./formats/index.js";
-import { sanitiseFileName, KNOWN, parseValue } from "./formats/smaart.js";
+import { sanitiseFileName, KNOWN, parseValue, readCrv, DECIMAL_COMMA_MESSAGE } from "./formats/smaart.js";
 import { MAX_TRACE_POINTS, TRACE_SMOOTHINGS, TRACE_OFFSET_LIMIT, PEAK_BIAS, cleanTf } from "./trace.js";
 
 export const LAYER_KINDS = {
@@ -138,9 +138,48 @@ function loadPoints(list) {
   });
 }
 
-function ranged(v, [lo, hi], what) {
-  if (v < lo || v > hi) throw new Error(`Invalid ${what}: it must be between ${lo} and ${hi}.`);
-  return v;
+/**
+ * The numbers each layer kind holds, in the order they are checked, and what loadDoc accepts for each. The layer editor
+ * checks typed values through the same code (layerValueProblem), so it can never keep a value a reload would refuse.
+ * `what` names the value in messages; `hz`: must be above 0 Hz; `range`: [lo, hi] inclusive, with `unit`;
+ * `nullable`: may be empty (null); `def`: the value used when it is missing.
+ */
+const hz = (what) => ({ what, hz: true });
+const SLOPE = { what: "tilt slope" };
+const GAIN60 = { what: "gain", range: LAYER_LIMITS.db, unit: " dB" };
+const WIDTH = (what) => ({ what, range: LAYER_LIMITS.width, unit: " octaves" });
+export const LAYER_PARAMS = {
+  lfTilt: { dbPerOct: SLOPE, pivot: hz("pivot"), floor: { ...hz("floor"), nullable: true } },
+  fullTilt: { dbPerOct: SLOPE, pivot: hz("pivot") },
+  hfTilt: { dbPerOct: SLOPE, corner: hz("corner") },
+  gain: { db: { what: "gain" } },
+  bell: { fc: hz("centre frequency"), q: { what: "Q", range: LAYER_LIMITS.q }, db: GAIN60 },
+  hill: { fc: hz("centre frequency"), width: WIDTH("width"), db: GAIN60 },
+  mesa: { fLow: hz("lower frequency"), fHigh: hz("upper frequency"), wLow: WIDTH("lower width"), wHigh: WIDTH("upper width"), db: GAIN60 },
+  shape: {
+    fc: hz("centre frequency"), width: WIDTH("width"), db: { ...GAIN60, what: "height" },
+    flat: { what: "flat top", range: LAYER_LIMITS.flat, def: 0.5 }, count: { what: "cycles or steps", range: LAYER_LIMITS.count, def: 3 },
+  },
+  rHpf: { fc: hz("corner frequency"), q: { what: "Q", range: LAYER_LIMITS.resonantQ } },
+  rLpf: { fc: hz("corner frequency"), q: { what: "Q", range: LAYER_LIMITS.resonantQ } },
+  subBoost: { db: { what: "shelf gain" }, fc: hz("corner frequency") },
+  hiShelf: { db: { what: "shelf gain" }, fc: hz("corner frequency") },
+  hpf: { fc: hz("corner frequency") },
+  lpf: { fc: hz("corner frequency") },
+};
+
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
+
+/** One layer number from untrusted data, checked against its rule in LAYER_PARAMS; throws a readable Error. */
+function loadParam(v, rule) {
+  if (v === undefined && rule.def !== undefined) return rule.def;
+  const n = num(v, rule.what, { nullable: rule.nullable === true });
+  if (n === null) return null;
+  if (rule.hz && !(n > 0)) throw new Error(`${capital(rule.what)} must be greater than 0 Hz.`);
+  if (rule.range && !(n >= rule.range[0] && n <= rule.range[1])) {
+    throw new Error(`${capital(rule.what)} must be between ${rule.range[0]} and ${rule.range[1]}${rule.unit ?? ""}.`);
+  }
+  return n;
 }
 
 function loadLayer(l) {
@@ -148,66 +187,29 @@ function loadLayer(l) {
   const out = { id: newId(), kind: l.kind, on: l.on !== false && l.on !== 0 };
   if (l.invert === true) out.invert = true; // any layer can be flipped upside down
   out.group = Number.isInteger(l.group) && l.group >= 1 && l.group <= GROUP_COUNT ? l.group : 1; // see §4.8: no or unusable group means group A
+  if (l.kind === "shape") {
+    if (typeof l.shape !== "string" || !Object.hasOwn(SHAPES, l.shape)) throw new Error(`Unknown shape ${l.shape}.`);
+    out.shape = l.shape;
+  }
+  for (const [key, rule] of Object.entries(LAYER_PARAMS[l.kind] ?? {})) out[key] = loadParam(l[key], rule);
   switch (l.kind) {
     case "points":
       out.points = loadPoints(l.points);
       // an optional name for the layer, such as the file it was added from
       if (typeof l.label === "string" && l.label.trim()) out.label = clean(l.label).replace(/	/g, " ").trim().slice(0, 100);
       break;
-    case "lfTilt":
-      out.dbPerOct = num(l.dbPerOct, "tilt slope");
-      out.pivot = num(l.pivot, "pivot", { positive: true });
-      out.floor = num(l.floor, "floor", { positive: true, nullable: true });
-      break;
-    case "fullTilt":
-      out.dbPerOct = num(l.dbPerOct, "tilt slope");
-      out.pivot = num(l.pivot, "pivot", { positive: true });
-      break;
-    case "hfTilt":
-      out.dbPerOct = num(l.dbPerOct, "tilt slope");
-      out.corner = num(l.corner, "corner", { positive: true });
-      break;
-    case "gain": out.db = num(l.db, "gain"); break;
-    case "bell":
-      out.fc = num(l.fc, "centre frequency", { positive: true });
-      out.q = ranged(num(l.q, "Q"), LAYER_LIMITS.q, "Q");
-      out.db = ranged(num(l.db, "gain"), LAYER_LIMITS.db, "gain");
-      break;
-    case "hill":
-      out.fc = num(l.fc, "centre frequency", { positive: true });
-      out.width = ranged(num(l.width, "width"), LAYER_LIMITS.width, "width");
-      out.db = ranged(num(l.db, "gain"), LAYER_LIMITS.db, "gain");
-      break;
     case "mesa":
-      out.fLow = num(l.fLow, "lower frequency", { positive: true });
-      out.fHigh = num(l.fHigh, "upper frequency", { positive: true });
       if (!(out.fLow < out.fHigh)) throw new Error("The lower frequency must be below the upper frequency.");
-      out.wLow = ranged(num(l.wLow, "lower width"), LAYER_LIMITS.width, "lower width");
-      out.wHigh = ranged(num(l.wHigh, "upper width"), LAYER_LIMITS.width, "upper width");
-      out.db = ranged(num(l.db, "gain"), LAYER_LIMITS.db, "gain");
-      break;
-    case "shape":
-      if (typeof l.shape !== "string" || !Object.hasOwn(SHAPES, l.shape)) throw new Error(`Unknown shape ${l.shape}.`);
-      out.shape = l.shape;
-      out.fc = num(l.fc, "centre frequency", { positive: true });
-      out.width = ranged(num(l.width, "width"), LAYER_LIMITS.width, "width");
-      out.db = ranged(num(l.db, "height"), LAYER_LIMITS.db, "height");
-      out.flat = l.flat === undefined ? 0.5 : ranged(num(l.flat, "flat top"), LAYER_LIMITS.flat, "flat top");
-      out.count = l.count === undefined ? 3 : ranged(num(l.count, "cycles or steps"), LAYER_LIMITS.count, "cycles or steps");
       break;
     case "weighting":
       if (typeof l.curve !== "string" || !Object.hasOwn(WEIGHTINGS, l.curve)) throw new Error(`Unknown weighting curve ${l.curve}.`);
       out.curve = l.curve;
       break;
-    case "rHpf":
-    case "rLpf":
-      out.fc = num(l.fc, "corner frequency", { positive: true });
-      out.q = ranged(num(l.q, "Q"), LAYER_LIMITS.resonantQ, "Q");
-      break;
-    default: {
+    case "hpf":
+    case "lpf":
+    case "subBoost":
+    case "hiShelf": {
       const shelf = l.kind === "subBoost" || l.kind === "hiShelf";
-      if (shelf) out.db = num(l.db, "shelf gain");
-      out.fc = num(l.fc, "corner frequency", { positive: true });
       const filter = typeof l.type === "string" && Object.hasOwn(FILTERS, l.type) ? FILTERS[l.type] : undefined;
       if (!filter) throw new Error(`Unknown filter type ${l.type}.`);
       if (shelf && filter.shelfSafe === false) throw new Error(`${filter.label} can't be used for a shelf: its passband ripples.`);
@@ -217,6 +219,60 @@ function loadLayer(l) {
     }
   }
   return out;
+}
+
+/**
+ * Why a value typed into a layer's editor can't be kept, or null when it can. The candidate layer goes through the same
+ * checks loadDoc uses, so a value the editor keeps always loads back from the autosave (including cross checks such as
+ * the Mesa lower frequency being below the upper one).
+ * @param {object} layer the layer as it is now
+ * @param {string} key the property being typed
+ * @param {number|null} value
+ * @returns {string|null} a readable reason, or null
+ */
+export function layerValueProblem(layer, key, value) {
+  try {
+    loadLayer({ ...layer, [key]: value });
+    return null;
+  } catch (e) {
+    return e.message;
+  }
+}
+
+/** Largest tolerance and offset (± dB) a saved document keeps. */
+export const PROP_DB_LIMIT = 1000;
+/** Range of the Breakpoints-only max error (dB) and of each trim (Hz) that a saved document keeps. */
+export const EPSILON_RANGE = [0.001, 12];
+export const TRIM_RANGE = [1, 100000];
+
+/**
+ * Why a document setting can't be kept, or null when it can: loadDoc keeps a setting only when this is null (otherwise
+ * it falls back to the default on reload), and the editor refuses the same values.
+ * @param {"tolerance"|"offset"|"normaliseAt"|"epsilon"|"trimLow"|"trimHigh"} key
+ * @param {number} n a finite number
+ * @param {object} [grid] for a trim: the grid, so the low trim must stay below the high trim
+ * @returns {string|null}
+ */
+export function settingProblem(key, n, grid = {}) {
+  switch (key) {
+    case "tolerance":
+    case "offset":
+      return Math.abs(n) <= PROP_DB_LIMIT ? null : `${capital(key)} must be between -${PROP_DB_LIMIT} and ${PROP_DB_LIMIT} dB.`;
+    case "normaliseAt":
+      return n > 0 ? null : "The normalise frequency must be greater than 0 Hz.";
+    case "epsilon":
+      return n >= EPSILON_RANGE[0] && n <= EPSILON_RANGE[1] ? null : `Max error must be between ${EPSILON_RANGE[0]} and ${EPSILON_RANGE[1]} dB.`;
+    case "trimLow":
+    case "trimHigh": {
+      const label = key === "trimLow" ? "Low trim" : "High trim";
+      if (!(n >= TRIM_RANGE[0] && n <= TRIM_RANGE[1])) return `${label} must be between ${TRIM_RANGE[0]} and ${TRIM_RANGE[1]} Hz.`;
+      if (key === "trimLow" && Number.isFinite(grid.trimHigh) && !(n < grid.trimHigh)) return "The low trim must be below the high trim.";
+      if (key === "trimHigh" && Number.isFinite(grid.trimLow) && !(n > grid.trimLow)) return "The high trim must be above the low trim.";
+      return null;
+    }
+    default:
+      return null;
+  }
 }
 
 /** Validate untrusted file properties (name, colour, header lines...) on top of the defaults. */
@@ -229,9 +285,9 @@ function loadProps(raw) {
   if (Number.isInteger(p.line) && p.line >= 1 && p.line <= 5) props.line = p.line;
   if (typeof p.color === "string" && /^[0-9a-fA-F]{8}$/.test(p.color)) props.color = p.color.toLowerCase();
   if (p.show === 0 || p.show === 1) props.show = p.show;
-  if (Number.isFinite(p.tolerance) && Math.abs(p.tolerance) <= 1000) props.tolerance = p.tolerance;
+  if (Number.isFinite(p.tolerance) && settingProblem("tolerance", p.tolerance) === null) props.tolerance = p.tolerance;
   if (p.useTolerance === 0 || p.useTolerance === 1) props.useTolerance = p.useTolerance;
-  if (p.offset === null || (Number.isFinite(p.offset) && Math.abs(p.offset) <= 1000)) props.offset = p.offset ?? null;
+  if (p.offset === null || (Number.isFinite(p.offset) && settingProblem("offset", p.offset) === null)) props.offset = p.offset ?? null;
   if (p.lineEnding === "\n" || p.lineEnding === "\r\n") props.lineEnding = p.lineEnding;
   if (typeof p.trailingNewline === "boolean") props.trailingNewline = p.trailingNewline;
   if (typeof p.bom === "boolean") props.bom = p.bom;
@@ -271,9 +327,9 @@ export function loadDoc(obj) {
   if (Number.isFinite(g.fmax) && g.fmax >= grid.fmin && g.fmax <= 100000) grid.fmax = g.fmax; // same limit as the trim
   if (grid.fmax < grid.fmin) { grid.fmin = base.grid.fmin; grid.fmax = base.grid.fmax; } // fmin above the default fmax
   // Trim (SPEC §3.5): optional low and high limits for the output and the plot; both kept only if they make sense.
-  const okTrim = (v) => Number.isFinite(v) && v >= 1 && v <= 100000;
-  const lowT = okTrim(g.trimLow) ? g.trimLow : undefined;
-  const highT = okTrim(g.trimHigh) ? g.trimHigh : undefined;
+  const okTrim = (key) => Number.isFinite(g[key]) && settingProblem(key, g[key]) === null;
+  const lowT = okTrim("trimLow") ? g.trimLow : undefined;
+  const highT = okTrim("trimHigh") ? g.trimHigh : undefined;
   if (!(lowT !== undefined && highT !== undefined && lowT >= highT)) {
     if (lowT !== undefined) grid.trimLow = lowT;
     if (highT !== undefined) grid.trimHigh = highT;
@@ -284,7 +340,7 @@ export function loadDoc(obj) {
   grid.mode = g.mode === "original" && original ? "original" : "resample";
   if (g.mode === "simplified") { grid.fraction = 48; grid.simplify = true; }
   else if (g.simplify === true) grid.simplify = true;
-  if (Number.isFinite(g.epsilon) && g.epsilon >= 0.001 && g.epsilon <= 12) grid.epsilon = g.epsilon;
+  if (Number.isFinite(g.epsilon) && settingProblem("epsilon", g.epsilon) === null) grid.epsilon = g.epsilon;
 
   if (!Array.isArray(obj.layers) || obj.layers.length > MAX_LAYERS) throw new Error("Invalid layer list.");
   const n = isObj(obj.normalise) ? obj.normalise : {};
@@ -301,7 +357,7 @@ export function loadDoc(obj) {
     props,
     grid,
     layers,
-    normalise: { on: n.on === true, at: Number.isFinite(n.at) && n.at > 0 ? n.at : 1000 },
+    normalise: { on: n.on === true, at: Number.isFinite(n.at) && settingProblem("normaliseAt", n.at) === null ? n.at : 1000 },
     original,
     originalProps: original ? originalProps : null,
     groups,
@@ -316,13 +372,17 @@ export function loadDoc(obj) {
  * @returns {{props: object, points: number[][], warnings: string[]}}
  */
 function readPoints(found, text) {
+  if (!found) {
+    // a .crv whose rows all use decimal commas has no readable rows, so nothing recognises it: say why
+    throw new Error(readCrv(text).decimalCommas ? DECIMAL_COMMA_MESSAGE : "This doesn't look like a Smaart .crv file.");
+  }
   const r = found.adapter.read(text);
   const warnings = [...r.warnings];
   // A frequency of 0 Hz or below can't be drawn, exported or saved (loadDoc refuses it), so such a row is skipped here.
   let points = r.points.filter((p) => p[0] > 0);
   const bad = r.points.length - points.length;
   if (bad) warnings.push(`Skipped ${bad} row${bad === 1 ? "" : "s"} with a frequency of 0 Hz or below.`);
-  if (points.length < 2) throw new Error("The file has fewer than 2 readable data rows.");
+  if (points.length < 2) throw new Error(r.decimalCommas ? DECIMAL_COMMA_MESSAGE : "The file has fewer than 2 readable data rows.");
   if (points.length > MAX_POINTS) throw new Error(`The file has more than ${MAX_POINTS} points.`);
   if (points.some((p, i) => i > 0 && p[0] <= points[i - 1][0])) {
     const sorted = points.map((p, i) => [p, i]).sort((a, b) => a[0][0] - b[0][0] || a[1] - b[1]).map(([p]) => p);
@@ -344,7 +404,6 @@ function readPoints(found, text) {
  */
 export function docFromImport(text, fileName = "") {
   const found = detectFormat(text);
-  if (!found) throw new Error("This doesn't look like a Smaart .crv file.");
   const r = readPoints(found, text);
   const doc = newDoc();
   const name = sanitiseFileName(fileName.replace(/\.[^.]*$/, "")) || "Imported curve";
@@ -377,7 +436,6 @@ export function isBlank(doc) {
  */
 export function addImportedLayer(doc, text, fileName = "") {
   const found = detectFormat(text);
-  if (!found) throw new Error("This doesn't look like a Smaart .crv file.");
   const r = readPoints(found, text);
   let points = r.points.map((p) => [...p]);
   const shifted = found.adapter.id === "smaart-spectrum";

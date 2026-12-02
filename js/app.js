@@ -5,7 +5,7 @@ import { buildCrv } from "./build.js";
 import { getAdapter, writableAdapters } from "./formats/index.js";
 import { fmt6, pickerToSmaart, smaartToPicker, exportFileName } from "./formats/smaart.js";
 import { createPlot } from "./plot.js";
-import { newDoc, newLayer, convertToTf, resetToImport } from "./doc.js";
+import { newDoc, newLayer, convertToTf, resetToImport, settingProblem } from "./doc.js";
 
 import * as presets from "./presets.js";
 import { suggestName } from "./naming.js";
@@ -16,7 +16,7 @@ import { traceCurve } from "./trace.js";
 
 import { createHistory } from "./history.js";
 import { getPref, setPref } from "./prefs.js";
-import { parseNum, createBindNum } from "./parse.js";
+import { parseNum, createBindNum, setProblem } from "./parse.js";
 import { createLayersUi } from "./layers-ui.js";
 import { createImportUi } from "./import-ui.js";
 import { createPresetsUi } from "./presets-ui.js";
@@ -65,7 +65,14 @@ function startApp() {
 
   let autosaveWarned = false;
   function saveNow() {
-    if (presets.autosave(edits.current()) || autosaveWarned) return;
+    if (presets.autosave(edits.current())) return;
+    if (presets.storageFailure() === "invalid") {
+      // the editor refuses such values, so this is a safety net: say so once per reason, and keep the last good autosave
+      const msg = `Autosave skipped: ${presets.storageProblemText()}.`;
+      if (!importMessages.includes(msg)) { importMessages.push(msg); noticeSig = ""; renderNotice(); }
+      return;
+    }
+    if (autosaveWarned) return;
     autosaveWarned = true;
     importMessages.push(`Autosave isn't working (${presets.storageProblemText()}), so your work won't be restored after a reload. Use Presets > Save preset as JSON to keep it.`);
     noticeSig = "";
@@ -426,19 +433,24 @@ function startApp() {
   $("p-line").addEventListener("change", () => { doc.props.line = Number($("p-line").value); update(); });
   $("p-show").addEventListener("change", () => { doc.props.show = $("p-show").checked ? 1 : 0; update(); });
   $("p-usetol").addEventListener("change", () => { doc.props.useTolerance = $("p-usetol").checked ? 1 : 0; update(); });
-  bindNum("p-tol", (n) => { doc.props.tolerance = n; }, () => doc.props.tolerance);
-  bindNum("p-offset", (n) => { doc.props.offset = n; }, () => doc.props.offset, { optional: true });
-  bindNum("n-at", (n) => { doc.normalise.at = n; }, () => doc.normalise.at);
-  bindNum("g-eps", (n) => { doc.grid.epsilon = n; }, () => doc.grid.epsilon ?? 0.1);
+  // Each box refuses what loadDoc wouldn't keep (settingProblem), so the autosave always opens with the same values.
+  bindNum("p-tol", (n) => { doc.props.tolerance = n; }, () => doc.props.tolerance, { check: (n) => settingProblem("tolerance", n) });
+  bindNum("p-offset", (n) => { doc.props.offset = n; }, () => doc.props.offset, { optional: true, check: (n) => settingProblem("offset", n) });
+  bindNum("n-at", (n) => { doc.normalise.at = n; }, () => doc.normalise.at, { check: (n) => settingProblem("normaliseAt", n) });
+  bindNum("g-eps", (n) => { doc.grid.epsilon = n; }, () => doc.grid.epsilon ?? 0.1, { check: (n) => settingProblem("epsilon", n) });
   // Each trim has a tick box: ticked, the number in the box is the trim; unticked, there is no trim.
   for (const [id, key, def] of TRIMS) {
-    bindNum(id, (n) => { doc.grid[key] = n; $(`${id}-on`).checked = true; }, () => doc.grid[key] ?? def); // typing a number switches the trim on
+    bindNum(id, (n) => { doc.grid[key] = n; $(`${id}-on`).checked = true; }, () => doc.grid[key] ?? def, { check: (n) => settingProblem(key, n, doc.grid) }); // typing a number switches the trim on
     $(`${id}-on`).addEventListener("change", () => {
       if (!$(`${id}-on`).checked) delete doc.grid[key];
       else {
         const n = parseNum($(id).value);
-        doc.grid[key] = Number.isFinite(n) ? n : def;
+        const value = Number.isFinite(n) ? n : def;
+        const problem = settingProblem(key, value, doc.grid);
+        if (problem) { $(`${id}-on`).checked = false; setProblem($(id), problem); return; } // the trim stays off
+        doc.grid[key] = value;
         if (!Number.isFinite(n)) $(id).value = String(def);
+        setProblem($(id), null);
       }
       update();
     });
