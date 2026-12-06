@@ -39,7 +39,7 @@ const FRACTIONS = [1, 3, 6, 12, 24, 48];
 
 let nextId = 1;
 /** A fresh unique layer id. */
-export const newId = () => `L${nextId++}`;
+const newId = () => `L${nextId++}`;
 
 /** A new document with the defaults from SPEC §4.5. */
 export function newDoc() {
@@ -240,10 +240,10 @@ export function layerValueProblem(layer, key, value) {
 }
 
 /** Largest tolerance and offset (± dB) a saved document keeps. */
-export const PROP_DB_LIMIT = 1000;
+const PROP_DB_LIMIT = 1000;
 /** Range of the Breakpoints-only max error (dB) and of each trim (Hz) that a saved document keeps. */
-export const EPSILON_RANGE = [0.001, 12];
-export const TRIM_RANGE = [1, 100000];
+const EPSILON_RANGE = [0.001, 12];
+const TRIM_RANGE = [1, 100000];
 
 /**
  * Why a document setting can't be kept, or null when it can: loadDoc keeps a setting only when this is null (otherwise

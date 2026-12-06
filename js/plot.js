@@ -32,12 +32,12 @@ const xOf = (f) => M.l + (Math.log2(Math.max(f, 1e-6) / FMIN) / OCTAVES) * PW;
 const fOf = (x) => FMIN * 2 ** (((x - M.l) / PW) * OCTAVES);
 
 /** Format a frequency for the readout, e.g. 63 Hz, 1.25 kHz. */
-export function formatHz(f) {
+function formatHz(f) {
   return f >= 1000 ? `${+(f / 1000).toFixed(2)} kHz` : `${+f.toFixed(1)} Hz`;
 }
 
 /** Format dB with a sign, e.g. +6.96 dB. */
-export function formatDb(g) {
+function formatDb(g) {
   const v = Math.round(g * 100) / 100;
   return `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)} dB`;
 }
