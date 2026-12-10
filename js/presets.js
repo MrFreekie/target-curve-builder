@@ -40,6 +40,27 @@ export function storageProblemText() {
   return lastFailure === "full" ? "this browser's storage for the site is full. Delete some saved presets" : "this browser is blocking storage for the site";
 }
 
+/** Where a copy of an autosave that couldn't be opened is kept (the previous copy is overwritten). */
+export const AUTOSAVE_BACKUP_KEY = "tcb-autosave-bad";
+
+/** The sentence the notice adds when that copy was kept. */
+export const BACKUP_NOTE = `A copy of it was kept in this browser's storage for the site, under "${AUTOSAVE_BACKUP_KEY}".`;
+
+/**
+ * Copy the autosave text as it is to AUTOSAVE_BACKUP_KEY, so forgetting or overwriting the autosave never loses the only
+ * copy of a curve. Returns true if a copy was written.
+ */
+export function backupAutosave() {
+  const text = read(AUTOSAVE_KEY);
+  if (!text) return false;
+  try {
+    localStorage.setItem(AUTOSAVE_BACKUP_KEY, text);
+    return true;
+  } catch {
+    return false; // storage full or blocked: nothing more can be done
+  }
+}
+
 /** Forget the autosaved document (used when it can't be opened). */
 export function clearAutosave() {
   try {

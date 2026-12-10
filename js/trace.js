@@ -193,21 +193,113 @@ export function traceWithTarget(t, target, subtract = true) {
   if (!tf || tf.cells.length !== t.points.length || target.length !== t.points.length) throw new Error("This trace has no layout to write back out.");
   const drawn = traceCurve(t);
   const sign = subtract ? -1 : 1;
-  const data = tf.cells.map((cells, i) => {
-    const db = drawn[i][1] + sign * target[i];
-    if (!Number.isFinite(db)) throw new Error("The target gave a value that can't be written.");
+  /** The magnitude cell for a level: the file's decimals, never "-0", never exponent notation. */
+  const cell = (db) => {
+    if (!(Math.abs(db) < 1e15)) throw new Error("The target gave a value that can't be written.");
     const text = db.toFixed(tf.dp);
-    return [cells[0], /^-0(\.0*)?$/.test(text) ? text.slice(1) : text, ...cells.slice(2)].join("\t");
-  });
-  // the lines that aren't data rows ("*" bins, a 0 Hz row, a repeated frequency) go back where they were
+    return /^-0(\.0*)?$/.test(text) ? text.slice(1) : text;
+  };
+  // how much each kept row's magnitude changes: the display steps (smoothing, 0 dB, offset) then the target
+  const change = t.points.map((p, i) => drawn[i][1] - p[1] + sign * target[i]);
+  const data = tf.cells.map((cells, i) => [cells[0], cell(drawn[i][1] + sign * target[i]), ...cells.slice(2)].join("\t"));
+  // The lines that aren't data rows ("*" bins, a 0 Hz row) go back where they were, unchanged. The second row of a
+  // repeated frequency gets the same change as the first row at that frequency, so the two stay as far apart as measured.
+  const width = tf.cells[0].length;
+  const at = new Map(t.points.map((p, i) => [p[0], i]));
   const body = [];
   let d = 0;
   for (const [pos, line] of tf.extra ?? []) {
     while (body.length < pos && d < data.length) body.push(data[d++]);
-    body.push(line);
+    const i = repeatedRowOf(line, width, at);
+    if (i < 0) { body.push(line); continue; }
+    const cells = line.split("\t");
+    const was = Number(cells[1]);
+    const text = cell(was + change[i]);
+    body.push(text === cell(was) ? line : [cells[0], text, ...cells.slice(2)].join("\t")); // no visible change: the line as read
   }
   while (d < data.length) body.push(data[d++]);
   return [...tf.head, ...body].join(tf.eol) + tf.eol;
+}
+
+/**
+ * If a pass-through line is the second row of a repeated frequency (the same number of tab-separated numeric cells as the
+ * data rows, at a frequency a kept row has), the index of that kept row; otherwise -1.
+ * @param {string} line
+ * @param {number} width cells in a data row
+ * @param {Map<number, number>} at kept frequency -> its index
+ */
+function repeatedRowOf(line, width, at) {
+  const cells = line.split("\t");
+  if (cells.length !== width || !cells.every((c) => NUMBER.test(c.trim()))) return -1;
+  return at.get(Number(cells[0])) ?? -1;
+}
+
+/** The smoothing setting as words: "1/3-octave smoothing", or "smoothing from 1/1 octave at 20 Hz to 1/3 octave at 20 kHz". */
+function smoothingWords(t) {
+  const nHf = Number(t.smooth) || 0;
+  const nLf = t.smoothLf === undefined || t.smoothLf === null ? nHf : Number(t.smoothLf) || 0;
+  const w = (n) => (n > 0 ? `1/${n} octave` : "none");
+  if (!(nHf > 0 || nLf > 0)) return null;
+  return nLf === nHf ? `1/${nHf}-octave smoothing` : `smoothing from ${w(nLf)} at 20 Hz to ${w(nHf)} at 20 kHz`;
+}
+
+/**
+ * What traceCurve does to this trace's magnitude, in words, in the order it does it, from the settings actually in force
+ * (a step that has no effect, such as peak bias with no smoothing, is left out).
+ * @param {object} t the trace (SPEC §10)
+ * @returns {string[]}
+ */
+export function traceSteps(t) {
+  const steps = [];
+  const mask = traceMask(t);
+  const smoothing = smoothingWords(t);
+  if (mask.active) {
+    const n = mask.total - mask.kept;
+    const min = Math.min(1, Math.max(0, Number.isFinite(t.cohMin) ? t.cohMin : 0.5));
+    if (n) {
+      steps.push(smoothing
+        ? `${n} of ${mask.total} bins below coherence ${min} left out of the smoothing`
+        : `${n} of ${mask.total} bins below coherence ${min} filled in from their neighbours`);
+    }
+  }
+  if (smoothing) {
+    steps.push(smoothing);
+    if (PEAK_BIAS[t.peak] > 0) steps.push(`peak bias: ${PEAK_LABELS[t.peak].toLowerCase()}`);
+  }
+  if (t.normalise === true) {
+    const first = t.points[0][0];
+    const last = t.points[t.points.length - 1][0];
+    const avg = t.normAvg === true;
+    if (first <= 1000 && last >= (avg ? 4000 : 1000)) steps.push(avg ? "shifted so its 1 kHz to 4 kHz average is 0 dB" : "shifted to 0 dB at 1 kHz");
+  }
+  const offset = Number(t.offset) || 0;
+  if (offset) steps.push(`offset ${offset > 0 ? "+" : ""}${offset} dB`);
+  return steps;
+}
+
+/** How many pass-through lines of the layout are the second row of a repeated frequency. */
+function repeatedRows(t) {
+  if (!t.tf) return 0;
+  const at = new Map(t.points.map((p, i) => [p[0], i]));
+  return (t.tf.extra ?? []).filter(([, line]) => repeatedRowOf(line, t.tf.cells[0].length, at) >= 0).length;
+}
+
+/**
+ * The notice after Download trace with target: exactly what was done to the magnitude column, and what was copied.
+ * @param {object} t the trace
+ * @param {number[]} target the target's dB at each trace point
+ * @param {boolean} subtract
+ * @returns {string}
+ */
+export function traceDownloadMessage(t, target, subtract) {
+  const lo = Math.min(...target).toFixed(1);
+  const hi = Math.max(...target).toFixed(1);
+  const steps = traceSteps(t);
+  const what = `${subtract ? "minus" : "plus"} the target (the target runs from ${lo} dB to ${hi} dB across the trace)`;
+  const repeats = repeatedRows(t);
+  return `Downloaded the trace ${what}. Magnitude: ${steps.length ? `${steps.join(", ")}, then ` : "as measured, "}${subtract ? "minus" : "plus"} the target.`
+    + `${repeats ? ` ${repeats} row${repeats === 1 ? "" : "s"} repeating a frequency got the same change as the first row at that frequency.` : ""}`
+    + " The frequency, phase and coherence columns are copied unchanged.";
 }
 
 /** Level at log2-frequency `x` on the trace (a straight line between its points against log frequency; flat beyond its ends). */

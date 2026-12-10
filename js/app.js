@@ -1,11 +1,11 @@
 // UI state and wiring. Maths lives in curve.js / layers.js; file formats in formats/.
-import { evaluate, effectiveRange, layerGhosts, visibleLayers } from "./curve.js";
+import { evaluate, exportRange, layerGhosts, visibleLayers } from "./curve.js";
 import { buildCrv } from "./build.js";
 
 import { getAdapter, writableAdapters } from "./formats/index.js";
 import { fmt6, pickerToSmaart, smaartToPicker, exportFileName } from "./formats/smaart.js";
 import { createPlot } from "./plot.js";
-import { newDoc, newLayer, convertToTf, resetToImport, settingProblem } from "./doc.js";
+import { newDoc, newLayer, convertToTf, resetToImport, settingProblem, LEVEL_LIMIT } from "./doc.js";
 
 import * as presets from "./presets.js";
 import { suggestName } from "./naming.js";
@@ -34,8 +34,10 @@ function startApp() {
   if (startFresh) { presets.clearAutosave(); history.replaceState(null, "", location.pathname + location.hash); }
   let doc = (startFresh ? null : presets.loadAutosave()) ?? newDoc();
   const lostAutosave = startFresh ? null : presets.lastAutosaveProblem();
+  // the next autosave would overwrite a saved curve that couldn't be restored, so keep a copy of it first
+  const lostKept = lostAutosave ? presets.backupAutosave() : false;
   let importMessages = startFresh ? ["Started a new curve: the autosaved one was ignored."]
-    : lostAutosave ? [`The autosaved curve couldn't be restored (${lostAutosave}), so a new curve was started.`] : [];
+    : lostAutosave ? [`The autosaved curve couldn't be restored (${lostAutosave}), so a new curve was started.${lostKept ? ` ${presets.BACKUP_NOTE}` : ""}`] : [];
   let shownMessages = ""; // the messages the notice already showed, so the next edit can clear them
   const expanded = new Set();
   const plot = createPlot($("plot"), { onDragStart: dragStart, onDrag: dragMove, onDragEnd: dragEnd, onNudge: nudge });
@@ -127,18 +129,36 @@ function startApp() {
     const l = pointsLayer();
     if (!l || !l.points[i]) return;
     dragging = true;
+    pendingMove = null;
     dragBase = { db: l.points[i][1], hz: l.points[i][0] };
   }
+  // Pointer moves are coalesced: the latest one waits for the next animation frame, so a fast drag redraws once per frame.
+  let pendingMove = null;
+  let moveFrame = 0;
   function dragMove(i, dDb, hz) {
+    if (!dragging) return;
+    pendingMove = [i, dDb, hz]; // the latest pointer position wins
+    if (!moveFrame) moveFrame = requestAnimationFrame(flushMove);
+  }
+  /** Apply the waiting pointer move (if any) to the point; returns true when the point changed. */
+  function applyMove() {
+    if (moveFrame) { cancelAnimationFrame(moveFrame); moveFrame = 0; }
+    const move = pendingMove;
+    pendingMove = null;
     const l = pointsLayer();
-    if (!dragging || !l || !l.points[i]) return;
+    if (!move || !dragging || !l || !l.points[move[0]]) return false;
+    const [i, dDb, hz] = move;
     // On an inverted layer the plotted curve moves the opposite way to the stored value.
     l.points[i][1] = Math.round((dragBase.db + (l.invert === true ? -dDb : dDb)) * 100) / 100;
     l.points[i][0] = hz !== null ? hz : dragBase.hz; // without Shift the frequency stays exactly as it was typed
-    if (expanded.has(l.id)) layersUi.renderLayers();
-    update();
+    return true;
+  }
+  function flushMove() {
+    moveFrame = 0;
+    if (applyMove()) update(); // while dragging, update() redraws the plot only; the rest follows on release
   }
   function dragEnd() {
+    applyMove(); // the last move counts even if its frame hasn't come yet, so the final value is exact
     dragging = false;
     const l = pointsLayer();
     if (l) l.points.sort((a, b) => a[0] - b[0]);
@@ -148,7 +168,8 @@ function startApp() {
   function nudge(i, d) {
     const l = pointsLayer();
     if (!l || !l.points[i]) return;
-    l.points[i][1] = Math.round((l.points[i][1] + (l.invert === true ? -d : d)) * 100) / 100;
+    const next = Math.round((l.points[i][1] + (l.invert === true ? -d : d)) * 100) / 100;
+    l.points[i][1] = Math.max(-LEVEL_LIMIT, Math.min(LEVEL_LIMIT, next)); // the most a saved point can hold
     if (expanded.has(l.id)) layersUi.renderLayers();
     update();
   }
@@ -302,14 +323,17 @@ function startApp() {
 
   function update() {
     track();
-    renderSuggestion();
-    $("eps-field").hidden = doc.grid.simplify !== true;
-    $("g-simplify").checked = doc.grid.simplify === true;
-    $("btn-reset-import").hidden = !doc.original;
-    importUi.syncTraceUi();
-    layersUi.refreshTitles();
-    renderNotice();
-    undoUi();
+    if (!dragging) {
+      // A drag changes one point's level (and frequency) only: these are refreshed once, when it ends.
+      renderSuggestion();
+      $("eps-field").hidden = doc.grid.simplify !== true;
+      $("g-simplify").checked = doc.grid.simplify === true;
+      $("btn-reset-import").hidden = !doc.original;
+      importUi.syncTraceUi();
+      layersUi.refreshTitles();
+      renderNotice();
+      undoUi();
+    }
     const { points, ok, issues } = buildCrv(doc, exportFormat, { withText: false }); // the text is written only on Export
     let handles = [];
     const hl = pointsLayer();
@@ -323,8 +347,10 @@ function startApp() {
         handles = evaluate(doc, hl.points.map((pt) => pt[0])).map(([f, g], i) => ({ f, g, i }));
       } catch { handles = []; }
     }
-    const [rangeLo, rangeHi] = effectiveRange(doc.grid);
-    handles = handles.filter((h) => h.f >= rangeLo && h.f <= rangeHi); // handles outside the trimmed range stay hidden
+    const [rangeLo, rangeHi] = exportRange(doc);
+    // handles outside the exported range (the trim, or the imported data with Keep original) stay hidden, so every handle
+    // drawn sits on an exported row
+    handles = handles.filter((h) => h.f >= rangeLo && h.f <= rangeHi);
     plot.render({
       // The axis always shows the full 20 Hz to 20 kHz; only the curve is cropped by the trim.
       handles, wide: doc.props.format === "smaart-spectrum", yRange: doc.props.format === "smaart-spectrum" ? null : zoom, yOffset, hidePoints: linesOnly,
@@ -351,6 +377,7 @@ function startApp() {
       }
       tbody.replaceChildren(rows);
     }
+    if (dragging) return; // the export checks are listed again when the drag ends
     const list = $("validation");
     list.replaceChildren();
     for (const i of issues) {
@@ -545,11 +572,13 @@ function startApp() {
     layersUi.renderLayers();
     update();
   } catch (e) {
-    // an autosaved curve that can't be drawn would fail again on every reload: forget it and start a new curve
+    // an autosaved curve that can't be drawn would fail again on every reload: keep a copy of it, then forget it and start
+    // a new curve
+    const kept = presets.backupAutosave();
     presets.clearAutosave();
     doc = newDoc();
     edits.adopt(JSON.stringify(doc));
-    importMessages = [`The autosaved curve couldn't be opened (${e.message}), so a new curve was started. Add ?fresh to the address to skip the autosave if this happens again.`];
+    importMessages = [`The autosaved curve couldn't be opened (${e.message}), so a new curve was started.${kept ? ` ${presets.BACKUP_NOTE}` : ""} Add ?fresh to the address to skip the autosave if this happens again.`];
     noticeSig = "";
     renderProps();
     layersUi.renderGroups();

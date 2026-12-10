@@ -76,6 +76,23 @@ export function filterDb(f, fc, type, slope, mode) {
   return filter.magnitudeDb(f, fc, slope, mode);
 }
 
+/** Points lists known to be in frequency order: fresh private copies made by sortedPoints, never changed afterwards. */
+const SORTED = new WeakSet();
+
+/**
+ * A copy of a points list in frequency order (a stable sort, so equal frequencies keep their order, exactly as
+ * interpPoints would sort them), marked so interpPoints needn't check the order again for every frequency.
+ * The copy must not be changed. Evaluating with it gives exactly the same values as with the list itself.
+ * @param {number[][]} points
+ * @returns {number[][]}
+ */
+export function sortedPoints(points) {
+  const copy = [...points];
+  for (let i = 1; i < copy.length; i++) if (copy[i][0] < copy[i - 1][0]) { copy.sort((a, b) => a[0] - b[0]); break; }
+  SORTED.add(copy);
+  return copy;
+}
+
 /**
  * Linear interpolation in dB against octave position; end values are held outside the range.
  * @param {number} f
@@ -85,7 +102,7 @@ export function filterDb(f, fc, type, slope, mode) {
 export function interpPoints(f, points) {
   // Sort only when needed (the editor keeps them in order), so a long list isn't copied for every frequency.
   let sorted = true;
-  for (let i = 1; i < points.length; i++) if (points[i][0] < points[i - 1][0]) { sorted = false; break; }
+  if (!SORTED.has(points)) for (let i = 1; i < points.length; i++) if (points[i][0] < points[i - 1][0]) { sorted = false; break; }
   const pts = sorted ? points : [...points].sort((a, b) => a[0] - b[0]);
   if (!pts.length) return 0;
   const x = pos(f);

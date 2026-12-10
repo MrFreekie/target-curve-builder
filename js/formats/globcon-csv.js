@@ -33,13 +33,20 @@ export function writeGlobconCsv(_doc, points) {
   return `FREQUENCY,MAGNITUDE\n${rows.join("\n")}\n`;
 }
 
+/** Largest level (exclusive) written: Java's Double.toString uses an exponent from 1e7 up. */
+export const GLOBCON_MAX_LEVEL = 1e7;
+
 /** The same point, layer and name checks as the other writers, and the points must be the fixed grid. */
 export function validateGlobconCsv(doc, points) {
   const out = validateTf({ ...doc, props: { name: doc.props?.name } }, points);
   if (points.length && !out.length && (points.length !== GLOBCON_POINTS || points.some((p, k) => p[0] !== GLOBCON_GRID[k]))) {
     out.push({ level: "error", message: "GLOBCON CSV needs its own 1024-point grid." });
   }
-  if (points.some((p) => !Number.isFinite(Math.fround(p[1])))) out.push({ level: "error", message: "A level is too large to write." });
+  // Java writes 1e7 and above with an E exponent ("1.0E7"); a level that size is never a real target, so it is refused
+  // instead (the E form below 0.001 is the file's own and stays).
+  if (!out.length && points.some((p) => !(Math.abs(Math.fround(p[1])) < GLOBCON_MAX_LEVEL))) {
+    out.push({ level: "error", message: `A level is too large to write (GLOBCON CSV takes less than ${GLOBCON_MAX_LEVEL} dB).` });
+  }
   return out;
 }
 

@@ -17,6 +17,7 @@ Findings about how Smaart handles `.crv` target curves. Keep this up to date.
 ## Observed in the user's files
 - **Header order:** `Line, Color, Show, Type, Tolerance, UseTolerance`. CRLF line endings. Values have 6 decimals.
 - **`UseTolerance`:** present in the user's files but not mentioned in the article.
+- **Exponent notation:** not known whether Smaart reads a value such as `1e+21`, and none of the user's files has one. The app never writes one: export is blocked for any value of 1e15 or more (SPEC §5.1).
 - **Colour:** `Color: ffff0000` draws red. **Confirmed AARRGGBB** (2026-11-10): `ff00ff00` draws green and `ff0000ff` draws blue in Smaart.
 
 ## ASCII trace export (`.txt`)
@@ -24,7 +25,7 @@ Layout copied from a Smaart "export ASCII" file of a transfer function trace (us
 - CRLF on every line, including one after the last row. No blank lines. Tabs between columns.
 - Line 1: TAB, trace name, TAB, TAB.
 - Line 2: `Frequency (Hz)`, `Magnitude (dB)`, `Phase (degrees)`, `Coherence` (tab-separated).
-- Rows: frequency with 6 decimals, then magnitude, phase and coherence with 2 decimals. Bins Smaart hasn't measured are written as `*` in all three data columns. They can come first (the lowest bins) or between measured rows. Download trace with target writes these lines back unchanged in their places (SPEC §10), so the file keeps every bin.
+- Rows: frequency with 6 decimals, then magnitude, phase and coherence with 2 decimals. Bins Smaart hasn't measured are written as `*` in all three data columns. They can come first (the lowest bins) or between measured rows. Download trace with target writes these lines back unchanged in their places (SPEC §10), so the file keeps every bin. The second row of a repeated frequency is the exception: it gets the same magnitude change as the first row there.
 - Frequencies in a measured trace follow Smaart's multi-time-window bins (1.464844 Hz steps at the bottom, widening upwards). Our export writes the curve's own output grid instead.
 - Our target-curve export writes phase `0.00` and coherence `1.00`. Not yet tested by loading it anywhere.
 

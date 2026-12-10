@@ -1,8 +1,8 @@
 // Bringing a curve in: the Import button and drag-and-drop (replace or add as a layer), the reference trace, and shared
 // links (copy one, open one). Everything it changes goes through the document (app.doc) and update().
-import { docFromImport, isBlank, addImportedLayer, totalPoints, MAX_TOTAL_POINTS, MAX_LAYERS, newLayer } from "./doc.js";
+import { docFromImport, isBlank, addImportedLayer, totalPoints, MAX_TOTAL_POINTS, MAX_LAYERS, newLayer, pointProblem, LEVEL_LIMIT } from "./doc.js";
 import * as presets from "./presets.js";
-import { parseTrace, traceCurve, traceWithTarget, traceMask, PEAK_LABELS, TRACE_SMOOTHINGS, TRACE_OFFSET_LIMIT, MAX_TRACE_TEXT } from "./trace.js";
+import { parseTrace, traceCurve, traceWithTarget, traceMask, traceSteps, traceDownloadMessage, PEAK_LABELS, TRACE_SMOOTHINGS, TRACE_OFFSET_LIMIT, MAX_TRACE_TEXT } from "./trace.js";
 import { evaluate } from "./curve.js";
 import { layerIssues } from "./build.js";
 import { sanitiseFileName } from "./formats/smaart.js";
@@ -184,9 +184,7 @@ export function createImportUi(app, layersUi) {
       const target = evaluate(app.doc, t.points.map((p) => p[0])).map((p) => p[1]);
       const text = traceWithTarget(t, target, $("tr-subtract").checked);
       download(`${sanitiseFileName(t.name || "trace") || "trace"} with target.txt`, text, "text/plain");
-      const lo = Math.min(...target).toFixed(1);
-      const hi = Math.max(...target).toFixed(1);
-      app.messages = [`Downloaded the trace ${$("tr-subtract").checked ? "minus" : "plus"} the target (the target runs from ${lo} dB to ${hi} dB across the trace), with its offset and smoothing applied. Phase and coherence are unchanged.`];
+      app.messages = [traceDownloadMessage(t, target, $("tr-subtract").checked)]; // says exactly what was applied
     } catch (e) {
       app.messages = [`Couldn't write the trace: ${e.message}`];
     }
@@ -200,11 +198,14 @@ export function createImportUi(app, layersUi) {
     if (app.doc.layers.length >= MAX_LAYERS) { showNotice([`A curve holds at most ${MAX_LAYERS} layers. Delete a layer first.`]); return; }
     const l = newLayer("points");
     l.points = traceCurve(app.doc.template);
+    // a Points layer holds levels up to the limit loadDoc keeps, so the autosave can always open it again
+    if (l.points.some((p) => pointProblem(1, p[1]))) { showNotice([`The trace has a level beyond ±${LEVEL_LIMIT} dB, so it can't become a Points layer.`]); return; }
     l.label = app.doc.template.name || "Trace";
     l.group = layersUi.getActiveTab();
     app.doc.layers.push(l);
     if (l.points.length <= MAX_OPEN_POINTS) expanded.add(l.id); // a long list stays shut: it would fill the panel
-    app.messages = [`Added the trace as a Points layer (${l.points.length} points), with its offset and smoothing applied.`];
+    const steps = traceSteps(app.doc.template);
+    app.messages = [`Added the trace as a Points layer (${l.points.length} points)${steps.length ? `, with these applied: ${steps.join(", ")}` : ", as measured"}.`];
     app.noticeSig = "";
     refreshAll();
   });

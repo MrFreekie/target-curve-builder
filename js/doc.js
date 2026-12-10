@@ -130,11 +130,34 @@ function loadTemplate(t) {
     ...(tf ? { tf } : {}) };
 }
 
-function loadPoints(list) {
+/**
+ * Largest level (± dB) a Points layer point, a gain or a shelf may have: far beyond any real target or SPL value, and small
+ * enough that every writer prints it as a plain number. loadDoc refuses more, so the editor and import do too.
+ */
+export const LEVEL_LIMIT = 200;
+
+/**
+ * Why a value typed into a Points layer table can't be kept, or null when it can (the same rule loadDoc uses).
+ * @param {0|1} idx 0 for the frequency, 1 for the level
+ * @param {number} v a finite number
+ * @returns {string|null}
+ */
+export function pointProblem(idx, v) {
+  if (idx === 0) return v > 0 ? null : "Frequency must be greater than 0 Hz.";
+  return Math.abs(v) <= LEVEL_LIMIT ? null : `Level must be between -${LEVEL_LIMIT} and ${LEVEL_LIMIT} dB.`;
+}
+
+/**
+ * Points from untrusted data, in their saved order. `levelLimit` makes a level beyond ±LEVEL_LIMIT dB an error (Points
+ * layers); the imported original and a reference trace are drawn only, so they don't use it.
+ */
+function loadPoints(list, { levelLimit = false } = {}) {
   if (!Array.isArray(list) || list.length > MAX_POINTS) throw new Error("Invalid points list.");
   return list.map((p) => {
     if (!Array.isArray(p) || p.length < 2) throw new Error("Invalid point.");
-    return [num(p[0], "point frequency", { positive: true }), num(p[1], "point level")];
+    const point = [num(p[0], "point frequency", { positive: true }), num(p[1], "point level")];
+    if (levelLimit && pointProblem(1, point[1])) throw new Error(`A point level must be between -${LEVEL_LIMIT} and ${LEVEL_LIMIT} dB.`);
+    return point;
   });
 }
 
@@ -147,12 +170,13 @@ function loadPoints(list) {
 const hz = (what) => ({ what, hz: true });
 const SLOPE = { what: "tilt slope" };
 const GAIN60 = { what: "gain", range: LAYER_LIMITS.db, unit: " dB" };
+const LEVEL = (what) => ({ what, range: [-LEVEL_LIMIT, LEVEL_LIMIT], unit: " dB" });
 const WIDTH = (what) => ({ what, range: LAYER_LIMITS.width, unit: " octaves" });
 export const LAYER_PARAMS = {
   lfTilt: { dbPerOct: SLOPE, pivot: hz("pivot"), floor: { ...hz("floor"), nullable: true } },
   fullTilt: { dbPerOct: SLOPE, pivot: hz("pivot") },
   hfTilt: { dbPerOct: SLOPE, corner: hz("corner") },
-  gain: { db: { what: "gain" } },
+  gain: { db: LEVEL("gain") },
   bell: { fc: hz("centre frequency"), q: { what: "Q", range: LAYER_LIMITS.q }, db: GAIN60 },
   hill: { fc: hz("centre frequency"), width: WIDTH("width"), db: GAIN60 },
   mesa: { fLow: hz("lower frequency"), fHigh: hz("upper frequency"), wLow: WIDTH("lower width"), wHigh: WIDTH("upper width"), db: GAIN60 },
@@ -162,8 +186,8 @@ export const LAYER_PARAMS = {
   },
   rHpf: { fc: hz("corner frequency"), q: { what: "Q", range: LAYER_LIMITS.resonantQ } },
   rLpf: { fc: hz("corner frequency"), q: { what: "Q", range: LAYER_LIMITS.resonantQ } },
-  subBoost: { db: { what: "shelf gain" }, fc: hz("corner frequency") },
-  hiShelf: { db: { what: "shelf gain" }, fc: hz("corner frequency") },
+  subBoost: { db: LEVEL("shelf gain"), fc: hz("corner frequency") },
+  hiShelf: { db: LEVEL("shelf gain"), fc: hz("corner frequency") },
   hpf: { fc: hz("corner frequency") },
   lpf: { fc: hz("corner frequency") },
 };
@@ -194,7 +218,9 @@ function loadLayer(l) {
   for (const [key, rule] of Object.entries(LAYER_PARAMS[l.kind] ?? {})) out[key] = loadParam(l[key], rule);
   switch (l.kind) {
     case "points":
-      out.points = loadPoints(l.points);
+      // Sorted (stably, so equal frequencies keep their order) once here, so evaluating doesn't sort for every frequency.
+      // The curve is the same: interpolation reads the points in frequency order anyway.
+      out.points = loadPoints(l.points, { levelLimit: true }).sort((a, b) => a[0] - b[0]);
       // an optional name for the layer, such as the file it was added from
       if (typeof l.label === "string" && l.label.trim()) out.label = clean(l.label).replace(/	/g, " ").trim().slice(0, 100);
       break;
@@ -382,6 +408,11 @@ function readPoints(found, text) {
   let points = r.points.filter((p) => p[0] > 0);
   const bad = r.points.length - points.length;
   if (bad) warnings.push(`Skipped ${bad} row${bad === 1 ? "" : "s"} with a frequency of 0 Hz or below.`);
+  // A level a saved Points layer can't hold (loadDoc refuses it, and no writer could print it as a plain number) is skipped too.
+  const inRange = points.filter((p) => pointProblem(1, p[1]) === null);
+  const loud = points.length - inRange.length;
+  if (loud) warnings.push(`Skipped ${loud} row${loud === 1 ? "" : "s"} with a level beyond ±${LEVEL_LIMIT} dB.`);
+  points = inRange;
   if (points.length < 2) throw new Error(r.decimalCommas ? DECIMAL_COMMA_MESSAGE : "The file has fewer than 2 readable data rows.");
   if (points.length > MAX_POINTS) throw new Error(`The file has more than ${MAX_POINTS} points.`);
   if (points.some((p, i) => i > 0 && p[0] <= points[i - 1][0])) {
@@ -392,6 +423,32 @@ function readPoints(found, text) {
     if (points.length < 2) throw new Error("The file has fewer than 2 different frequencies.");
   }
   return { ...r, points, warnings };
+}
+
+/** The header values loadProps checks, as [key, name in the file, what is allowed]. */
+const CHECKED_PROPS = [
+  ["line", "Line", "a whole number from 1 to 5"],
+  ["color", "Color", "8 hex digits"],
+  ["show", "Show", "0 or 1"],
+  ["tolerance", "Tolerance", `-${PROP_DB_LIMIT} to ${PROP_DB_LIMIT} dB`],
+  ["useTolerance", "UseTolerance", "0 or 1"],
+  ["offset", "Offset", `-${PROP_DB_LIMIT} to ${PROP_DB_LIMIT} dB`],
+];
+
+/**
+ * The header values loadProps replaced, as readable phrases such as "Line 7 (allowed: a whole number from 1 to 5; now 2)".
+ * @param {object} read the properties as read from the file
+ * @param {object} kept the properties after loadProps
+ * @returns {string[]}
+ */
+function replacedProps(read, kept) {
+  const out = [];
+  for (const [key, label, allowed] of CHECKED_PROPS) {
+    const was = read[key] ?? null;
+    const now = kept[key] ?? null;
+    if (was !== now) out.push(`${label} ${String(was).slice(0, 24)} (allowed: ${allowed}; now ${now ?? "none"})`);
+  }
+  return out;
 }
 
 /**
@@ -407,7 +464,14 @@ export function docFromImport(text, fileName = "") {
   const r = readPoints(found, text);
   const doc = newDoc();
   const name = sanitiseFileName(fileName.replace(/\.[^.]*$/, "")) || "Imported curve";
-  doc.props = { ...doc.props, ...r.props, name, format: found.adapter.id };
+  // The file's header goes through the same checks as a saved document, so the curve is the same after a reload; a value
+  // those checks wouldn't keep is replaced by the default, and the warning says which.
+  const read = { ...doc.props, ...r.props, name, format: found.adapter.id };
+  doc.props = loadProps(read);
+  const replaced = replacedProps(read, doc.props);
+  if (replaced.length) {
+    r.warnings.push(`${replaced.length} header value${replaced.length === 1 ? "" : "s"} couldn't be used, so ${replaced.length === 1 ? "it was" : "they were"} replaced: ${replaced.join("; ")}.`);
+  }
   doc.layers = doc.layers.map((l) => (l.kind === "points" ? { ...l, on: true, points: r.points.map((p) => [...p]) } : { ...l, on: false }));
   doc.grid.mode = "original";
   doc.original = r.points.map((p) => [...p]);
@@ -442,6 +506,7 @@ export function addImportedLayer(doc, text, fileName = "") {
   if (shifted) {
     const ref = interpPoints(1000, points);
     points = points.map(([f, g]) => [f, g - ref]);
+    if (points.some((p) => pointProblem(1, p[1]))) throw new Error(`Shifted to 0 dB at 1 kHz, the file has a level beyond ±${LEVEL_LIMIT} dB, which a Points layer can't hold.`);
   }
   if (totalPoints(doc) + points.length > MAX_TOTAL_POINTS) throw new Error(`Adding this file would take the curve past ${MAX_TOTAL_POINTS} points in total. Delete a Points layer first.`);
   if ((doc.layers ?? []).length >= MAX_LAYERS) throw new Error(`A curve holds at most ${MAX_LAYERS} layers. Delete a layer first.`);

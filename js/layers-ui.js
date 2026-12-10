@@ -4,7 +4,7 @@ import { getPref, setPref } from "./prefs.js";
 import { parseNum, setProblem, numberProblem } from "./parse.js";
 import { FILTERS, LAYER_LIMITS } from "./layers.js";
 import { visibleLayers } from "./curve.js";
-import { LAYER_KINDS, newLayer, totalPoints, MAX_TOTAL_POINTS, MAX_LAYERS, MAX_POINTS, layerValueProblem } from "./doc.js";
+import { LAYER_KINDS, newLayer, totalPoints, MAX_TOTAL_POINTS, MAX_LAYERS, MAX_POINTS, layerValueProblem, pointProblem } from "./doc.js";
 import { WEIGHTINGS, SHAPES } from "./eq.js";
 import { qToBw, bwToQ } from "./bandwidth.js";
 
@@ -125,7 +125,7 @@ export function createLayersUi(app) {
           td.append(input);
           input.addEventListener("input", () => {
             const n = parseNum(input.value);
-            const problem = numberProblem(n, (v) => (idx === 0 && !(v > 0) ? "Frequency must be greater than 0 Hz." : null));
+            const problem = numberProblem(n, (v) => pointProblem(idx, v)); // the same rule loadDoc uses
             setProblem(input, problem);
             if (problem) return;
             p[idx] = n;
@@ -196,7 +196,7 @@ export function createLayersUi(app) {
       case "hfTilt":
         body.append(num("dB per octave", "dbPerOct"), num("Corner (Hz)", "corner"));
         break;
-      case "gain": body.append(num("Level (dB)", "db")); break;
+      case "gain": body.append(num("Level (± dB, up to 200)", "db")); break;
       case "bell": {
         // Width can be entered as Q or as bandwidth in octaves between the half-gain points; the layer stores Q.
         const asBw = qMode === "bw";
@@ -252,7 +252,7 @@ export function createLayersUi(app) {
         body.append(selectField("Curve", Object.entries(WEIGHTINGS).map(([id, w]) => [id, w.label]), l.curve, (v) => { l.curve = v; update(); renderLayers([l.id, "toggle"]); }));
         break;
       default: {
-        if (l.kind === "subBoost" || l.kind === "hiShelf") body.append(num("Boost (± dB)", "db"));
+        if (l.kind === "subBoost" || l.kind === "hiShelf") body.append(num("Boost (± dB, up to 200)", "db"));
         body.append(num(l.kind === "subBoost" ? "Low-pass corner (Hz)" : l.kind === "hiShelf" ? "High-pass corner (Hz)" : "Corner frequency (Hz)", "fc"));
         const slopeHost = document.createElement("div");
         const fillSlope = () => {

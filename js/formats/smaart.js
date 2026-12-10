@@ -248,6 +248,15 @@ export function writeTf(doc, points) {
 }
 
 /**
+ * Every number a writer prints must stay below this size. toFixed() switches to exponent notation ("1e+21") at 1e21, and
+ * Smaart (and the other readers) would not read that as the number; 1e15 also keeps 6 decimals meaningful.
+ */
+export const MAX_WRITABLE = 1e15;
+
+/** Can this finite number be written as a plain decimal? */
+const writable = (x) => Math.abs(x) < MAX_WRITABLE;
+
+/**
  * Check a document and its output points. Export is blocked while any error is returned.
  * @returns {{level: "error"|"warn", message: string}[]}
  */
@@ -260,6 +269,11 @@ export function validateTf(doc, points) {
   let bad = false;
   for (const [f, g] of points) {
     if (!Number.isFinite(f) || !Number.isFinite(g)) { err("A point has a value that is not a number."); bad = true; break; }
+    if (!writable(f) || !writable(g)) {
+      err(`A point (${f} Hz, ${g} dB) is too large to write as a plain number. Check the layers for an extreme gain, slope or point.`);
+      bad = true;
+      break;
+    }
   }
   if (!bad) {
     if (points.some(([f]) => f <= 0)) err("Frequencies must be greater than 0 Hz.");
@@ -274,7 +288,9 @@ export function validateTf(doc, points) {
   if (show !== 0 && show !== 1) err("Show must be 0 or 1.");
   if (!/^[0-9a-fA-F]{8}$/.test(String(props.color ?? "ffff0000"))) err("Colour must be 8 hex digits.");
   if (!Number.isFinite(Number(props.tolerance ?? 0))) err("Tolerance must be a number.");
+  else if (!writable(Number(props.tolerance ?? 0))) err("Tolerance is too large to write.");
   if (props.offset !== null && props.offset !== undefined && !Number.isFinite(Number(props.offset))) err("Offset must be a number.");
+  else if (props.offset !== null && props.offset !== undefined && !writable(Number(props.offset))) err("Offset is too large to write.");
   if (!crvFileName(props.name)) err("Give the curve a file name.");
 
   for (const layer of visibleLayers({ layers: doc.layers ?? [], groups: doc.groups })) {

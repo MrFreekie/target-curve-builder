@@ -497,6 +497,92 @@ try {
     assert.ok(loaded, "the page loaded and drew a curve with no network");
   });
 
+  await test("Keep original grid: an added point is exported and its handle sits on it; a point past the import is named, not lost", async () => {
+    await open("/?fresh");
+    const r = await run(`const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(CRV)}], "Room.crv"));
+      const inp = document.getElementById("file-import"); inp.files = dt.files; inp.dispatchEvent(new Event("change")); await wait(600);
+      const rows = () => [...document.querySelectorAll("#points-table tbody tr")].map(t => [...t.cells].map(c => c.textContent));
+      const before = rows().length;
+      document.querySelector("#layers li.layer .title").click(); await wait(100);
+      const type = (label, v) => { const i = document.querySelector('#layers .pts-table input[aria-label="' + label + '"]'); i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); };
+      type("Point 2 dB", "3"); await wait(100); // 1 kHz up to +3 dB first, so the new point is off the straight line
+      [...document.querySelectorAll("#layers li.layer button")].find(b => b.textContent === "Add point").click(); await wait(200);
+      type("Point 3 Hz", "2000"); type("Point 3 dB", "-4"); await wait(200);
+      const added = rows().find(r => r[0] === "2000.000000");
+      const handle = [...document.querySelectorAll("#plot .handle")].find(h => Number(h.dataset.f) === 2000);
+      const mid = { count: rows().length, added, handleG: handle ? Number(handle.dataset.g) : null };
+      type("Point 3 Hz", "25000"); await wait(200);
+      return { before, mid, warn: document.querySelector("#validation li.warn")?.textContent ?? "", exportOn: !document.getElementById("btn-export").disabled,
+        after: rows().length, handle25k: [...document.querySelectorAll("#plot .handle")].some(h => Number(h.dataset.f) === 25000) };`);
+    assert.equal(r.before, 3);
+    assert.equal(r.mid.count, 4, "the new point is a row of its own");
+    assert.deepEqual(r.mid.added, ["2000.000000", "-4.000000"]);
+    assert.equal(r.mid.handleG, -4, "the handle's value is the exported value");
+    assert.match(r.warn, /25000 Hz is outside the imported range \(20 to 20000 Hz\)/);
+    assert.equal(r.exportOn, true, "a warning doesn't block export");
+    assert.equal(r.after, 3);
+    assert.equal(r.handle25k, false, "no handle off the exported curve");
+  });
+
+  await test("a drag redraws at most once per frame, and its release gives the exact final value as one undo step", async () => {
+    await open("/?fresh");
+    // Frames are held back for the whole drag, so only the flush on release can apply the moves.
+    const h = await run(`window.__frames = []; window.__raf = window.requestAnimationFrame; window.__caf = window.cancelAnimationFrame;
+      window.requestAnimationFrame = (cb) => window.__frames.push(cb); window.cancelAnimationFrame = () => {};
+      const svg = document.getElementById("plot"); svg.scrollIntoView({ block: "center" }); await new Promise(r => setTimeout(r, 100));
+      const c = svg.querySelector('.handle[data-handle="1"]'); const r = c.getBoundingClientRect(); const box = svg.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, boxH: box.height, yMin: Number(c.getAttribute("aria-valuemin")), yMax: Number(c.getAttribute("aria-valuemax")),
+        g0: Number(c.dataset.g), curve: svg.querySelector(".curve").getAttribute("d"), undo: document.getElementById("btn-undo").disabled };`);
+    assert.equal(h.undo, true, "nothing to undo on a fresh page");
+    const mouse = (type, y, buttons) => send("Input.dispatchMouseEvent", { type, x: h.x, y, button: "left", buttons, clickCount: 1 });
+    await mouse("mousePressed", h.y, 1);
+    await mouse("mouseMoved", h.y - 20, 1); // A
+    await mouse("mouseMoved", h.y - 47, 1); // B: the latest position wins
+    const mid = await run(`return { curve: document.getElementById("plot").querySelector(".curve").getAttribute("d"), frames: window.__frames.length };`);
+    assert.equal(mid.curve, h.curve, "no redraw yet: the moves wait for a frame");
+    assert.equal(mid.frames, 1, "two moves asked for one frame");
+    await mouse("mouseReleased", h.y - 47, 0);
+    const PH = 440 - 16 - 36; // the plot's height in SVG units (plot.js H and margins)
+    const dDb = Math.min(h.yMax - h.g0, Math.max(h.yMin - h.g0, ((47 / h.boxH) * 440 / PH) * (h.yMax - h.yMin)));
+    const want = Math.round((h.g0 + dDb) * 100) / 100;
+    const r = await run(`await new Promise(r => setTimeout(r, 100));
+      const g = () => Number(document.querySelector('#plot .handle[data-handle="1"]').dataset.g); // the 20 kHz point's handle
+      const after = { g: g(), undo: document.getElementById("btn-undo").disabled, valid: document.querySelector("#validation li.ok") !== null };
+      document.getElementById("btn-undo").click(); await new Promise(r => setTimeout(r, 100));
+      const back = { g: g(), undo: document.getElementById("btn-undo").disabled };
+      window.requestAnimationFrame = window.__raf; window.cancelAnimationFrame = window.__caf;
+      for (const cb of window.__frames) cb(performance.now()); // a frame left over from the drag must change nothing now
+      await new Promise(r => setTimeout(r, 100));
+      return { after, back, late: g() };`);
+    assert.ok(Math.abs(want) > 1, `the drag moved the point (${want} dB)`);
+    assert.equal(r.after.g, want, "the exact value of the last pointer position");
+    assert.equal(r.after.undo, false);
+    assert.equal(r.after.valid, true, "the export checks are listed again on release");
+    assert.deepEqual(r.back, { g: h.g0, undo: true }, "one Undo restores the start, and there is nothing more to undo");
+    assert.equal(r.late, h.g0, "a frame left over from the drag changes nothing");
+  });
+
+  await test("an autosave that fails to draw is copied to tcb-autosave-bad before it is forgotten, and the notice says so", async () => {
+    const { newDoc } = await import("../js/doc.js");
+    const saved = newDoc();
+    saved.props.name = "Broken on draw";
+    const text = JSON.stringify(saved);
+    // the table body's first redraw throws, as a fault in drawing would
+    const planted = await send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("tcb-autosave", ${JSON.stringify(text)}); localStorage.removeItem("tcb-autosave-bad");
+      { let n = 0; const real = HTMLTableSectionElement.prototype.replaceChildren;
+        HTMLTableSectionElement.prototype.replaceChildren = function (...a) { if (n++ === 0) throw new Error("test fault"); return real.apply(this, a); }; }` });
+    await open("/");
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: planted.identifier });
+    const r = await run(`return { name: document.getElementById("p-name").value, backup: localStorage.getItem("tcb-autosave-bad"), notice: document.getElementById("notice").textContent };`);
+    assert.equal(r.name, "Target curve", "a new curve was started");
+    assert.equal(r.backup, text, "the saved curve is kept, as it was");
+    assert.match(r.notice, /test fault/);
+    assert.match(r.notice, /tcb-autosave-bad/);
+    await open("/?fresh");
+    assert.equal(await run('return localStorage.getItem("tcb-autosave-bad")'), text, "?fresh doesn't touch the copy");
+  });
+
   await test("nothing was logged as an error along the way", async () => {
     assert.deepEqual(problems, []);
   });

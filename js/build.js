@@ -1,5 +1,5 @@
 // Evaluate a document and build the export text, with every problem that blocks it. Pure: no DOM.
-import { evaluate, effectiveRange, visibleLayers } from "./curve.js";
+import { evaluate, effectiveRange, visibleLayers, originalSpan, pointFrequencies } from "./curve.js";
 import { getAdapter } from "./formats/index.js";
 import { LAYER_KINDS } from "./doc.js";
 
@@ -36,6 +36,28 @@ export function layerIssues(doc) {
   return out;
 }
 
+/** How many frequencies a message lists before it says "and N more". */
+const LIST_MAX = 5;
+
+/**
+ * With the Keep-original grid, the points of Points layers that lie outside the imported range get no row of their own
+ * (SPEC §3.3): a warning (it doesn't block export) names them, so an edit there is never dropped without a word.
+ * @param {object} doc
+ * @returns {{level: "warn", message: string}[]}
+ */
+export function outsideOriginal(doc) {
+  if (doc.grid?.mode !== "original" || !Array.isArray(doc.original) || !doc.original.length) return [];
+  const [first, last] = originalSpan(doc.original);
+  const outside = [...new Set(pointFrequencies(visibleLayers(doc)).filter((f) => f < first || f > last))].sort((a, b) => a - b);
+  if (!outside.length) return [];
+  const shown = outside.slice(0, LIST_MAX).map((f) => `${+f.toPrecision(6)} Hz`).join(", ");
+  const more = outside.length > LIST_MAX ? ` and ${outside.length - LIST_MAX} more` : "";
+  return [{
+    level: "warn",
+    message: `Keep original grid: the point${outside.length === 1 ? "" : "s"} at ${shown}${more} ${outside.length === 1 ? "is" : "are"} outside the imported range (${+first.toPrecision(6)} to ${+last.toPrecision(6)} Hz), so ${outside.length === 1 ? "it isn't" : "they aren't"} exported as rows. Choose a resample grid to export ${outside.length === 1 ? "it" : "them"}.`,
+  }];
+}
+
 /**
  * Evaluate a document and build the export text.
  * @param {object} doc
@@ -60,6 +82,7 @@ export function buildCrv(doc, formatId = "smaart-tf", { withText = true } = {}) 
     if (!merged.some((m) => m.message === i.message)) merged.push(i);
   }
   if (thrown && !merged.some((i) => i.message.includes("dB/oct"))) merged.push({ level: "error", message: thrown });
+  if (!adapter.fixedGrid) merged.push(...outsideOriginal(doc));
   const hasError = merged.some((i) => i.level === "error");
   return { points, ok: !hasError, text: hasError || !withText ? null : adapter.write(doc, points), issues: merged };
 }

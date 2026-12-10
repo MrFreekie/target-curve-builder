@@ -87,7 +87,7 @@ test("a trace whose first bins are '*' rows still has the download layout", () =
   assert.deepEqual(r.points, [[20, -10.5], [100, -3.25], [1000, 0], [4000, 2.75]]);
 });
 
-test("'*' rows, a 0 Hz row and a repeated frequency are passed through unchanged in their places (CRLF, LF and CR)", () => {
+test("'*' rows and a 0 Hz row are passed through unchanged in their places, a repeated frequency gets the target too (CRLF, LF and CR)", () => {
   for (const eol of ["\r\n", "\n", "\r"]) {
     const text = tfText(eol, ODD_ROWS);
     const t = asTrace(text);
@@ -96,9 +96,10 @@ test("'*' rows, a 0 Hz row and a repeated frequency are passed through unchanged
     const want = [...TF_HEAD, ...ODD_ROWS].slice();
     want[2 + 3] = "20.000000\t-11.50\t12.30\t0.90";
     want[2 + 4] = "100.000000\t-5.25\t-45.00\t0.80";
+    want[2 + 5] = "100.000000\t-5.30\t-44.00\t0.70"; // the repeated 100 Hz row: the same 2 dB comes off it
     want[2 + 7] = "1000.000000\t-3.00\t90.50\t0.95";
     want[2 + 8] = "4000.000000\t-1.25\t-170.00\t0.50";
-    assert.deepEqual(out, [...want, ""], "the data rows get trace minus target; the others are untouched");
+    assert.deepEqual(out, [...want, ""], "the data rows (repeats included) get trace minus target; the others are untouched");
     // the same after the autosave
     const back = loadDoc(JSON.parse(JSON.stringify({ version: 1, layers: [], template: { ...t, name: "m", show: true } }))).template;
     assert.equal(traceWithTarget(back, [0, 0, 0, 0]), text);

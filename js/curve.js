@@ -1,6 +1,6 @@
 // Pure curve maths: frequency grids, octave positions, evaluation, rounding.
 // No DOM access, no global state. See docs/SPEC.md §3, §4.6, §4.7.
-import { layerDb } from "./layers.js";
+import { layerDb, sortedPoints } from "./layers.js";
 import { FIN_TIP_T } from "./eq.js";
 
 /** Nominal ISO 1/3-octave labels, 20 Hz to 20 kHz. */
@@ -103,6 +103,44 @@ export function visibleLayers(doc) {
   const groups = Array.isArray(doc.groups) ? doc.groups : [];
   // only groups 1 to 3 exist (SPEC 4.8); any other group number never hides a layer
   return doc.layers.filter((l) => !(Number.isInteger(l.group) && l.group >= 1 && l.group <= 3 && groups[l.group - 1] && groups[l.group - 1].on === false));
+}
+
+/**
+ * The lowest and highest imported frequency.
+ * @param {number[][]} original [[hz, db], ...]
+ * @returns {[number, number]}
+ */
+export function originalSpan(original) {
+  return [original.reduce((m, p) => Math.min(m, p[0]), Infinity), original.reduce((m, p) => Math.max(m, p[0]), -Infinity)];
+}
+
+/**
+ * The point frequencies of the Points layers that are switched on (finite and above 0 Hz).
+ * @param {object[]} layers
+ * @returns {number[]}
+ */
+export function pointFrequencies(layers) {
+  const out = [];
+  for (const l of layers) {
+    if (l.kind !== "points" || (l.on !== undefined && !l.on) || !Array.isArray(l.points)) continue;
+    for (const p of l.points) out.push(Number(p[0]));
+  }
+  return out.filter((f) => Number.isFinite(f) && f > 0);
+}
+
+/**
+ * The frequency range the exported points cover, for the drag handles: the trimmed range, and with the Keep-original
+ * grid also no wider than the imported data (that grid ignores fmin and fmax, SPEC §3.3, §3.5).
+ * @param {{grid?: object, original?: number[][]|null}} doc
+ * @returns {[number, number]} [low, high] in Hz
+ */
+export function exportRange(doc) {
+  const grid = doc.grid ?? {};
+  if (grid.mode === "original" && Array.isArray(doc.original) && doc.original.length) {
+    const [first, last] = originalSpan(doc.original);
+    return [Math.max(first, Number.isFinite(grid.trimLow) ? grid.trimLow : -Infinity), Math.min(last, Number.isFinite(grid.trimHigh) ? grid.trimHigh : Infinity)];
+  }
+  return effectiveRange(grid);
 }
 
 /** Default maximum error (dB) for the "simplified" grid; the allowed range is 0.001 to 12. */
@@ -243,23 +281,29 @@ export function evaluate(doc, freqs) {
     else if (grid.mode === "original" && doc.original) {
       const inTrim = (f) => (!Number.isFinite(grid.trimLow) || f >= grid.trimLow) && (!Number.isFinite(grid.trimHigh) || f <= grid.trimHigh);
       freqs = doc.original.map((p) => p[0]).filter(inTrim);
-      if (simplified && freqs.length) {
-        // Breakpoints on the imported points also keep every layer corner inside the imported range, and the trim ends
-        // (SPEC §3.4, §3.5), so the straight lines between the kept points can't cut a corner the layers put in.
-        const first = doc.original.reduce((m, p) => Math.min(m, p[0]), Infinity);
-        const last = doc.original.reduce((m, p) => Math.max(m, p[0]), -Infinity);
-        const extra = keyFrequencies(visibleLayers(doc)).filter((f) => f >= first && f <= last && inTrim(f)).map(round6);
-        // a trim end only counts where there is imported data: a trim past the imported range doesn't widen the export
-        for (const t of [grid.trimLow, grid.trimHigh]) if (Number.isFinite(t) && t >= first && t <= last) extra.push(round6(t));
+      if (freqs.length) {
+        const [first, last] = originalSpan(doc.original);
+        // Edits show up (SPEC §3.3): every point of a counted Points layer inside the imported range (and the trim) is a
+        // row too, so a point added or moved off the imported frequencies is exported. An unedited import adds nothing.
+        const extra = pointFrequencies(visibleLayers(doc)).filter((f) => f >= first && f <= last && inTrim(f)).map(round6);
+        if (simplified) {
+          // Breakpoints on the imported points also keep every layer corner inside the imported range, and the trim ends
+          // (SPEC §3.4, §3.5), so the straight lines between the kept points can't cut a corner the layers put in.
+          extra.push(...keyFrequencies(visibleLayers(doc)).filter((f) => f >= first && f <= last && inTrim(f)).map(round6));
+          // a trim end only counts where there is imported data: a trim past the imported range doesn't widen the export
+          for (const t of [grid.trimLow, grid.trimHigh]) if (Number.isFinite(t) && t >= first && t <= last) extra.push(round6(t));
+        }
         // one row per 6-decimal frequency, the imported frequency winning over a corner that rounds to the same value
         const seen = new Set(freqs.map(round6));
-        for (const f of extra) if (!seen.has(f)) { seen.add(f); freqs.push(f); }
-        freqs.sort((a, b) => a - b);
+        let added = false;
+        for (const f of extra) if (!seen.has(f)) { seen.add(f); freqs.push(f); added = true; }
+        if (added || simplified) freqs.sort((a, b) => a - b); // nothing added: the imported order is kept exactly
       }
     } else if (simplified) freqs = denseGrid({ ...doc, grid: ranged, layers: visibleLayers(doc) }, legacySimplified ? 48 : Number(grid.fraction ?? 3));
     else freqs = makeGrid(ranged);
   }
-  const layers = visibleLayers(doc);
+  // Each Points layer is put in frequency order once for this call (a private copy), not once per frequency.
+  const layers = visibleLayers(doc).map((l) => (l.kind === "points" && Array.isArray(l.points) ? { ...l, points: sortedPoints(l.points) } : l));
   let out = freqs.map((f) => [f, totalDb(f, layers)]);
   const nm = doc.normalise;
   if (nm && nm.on) {
