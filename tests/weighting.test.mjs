@@ -106,7 +106,7 @@ test("name suggestions: weighting curves and inverted layers", () => {
 
 test("the weighting presets build, export and match the curves", () => {
   const byName = Object.fromEntries(BUILT_IN_PRESETS.map((p) => [p.name, p]));
-  const a = byName["A-weighting (dBA)"].build();
+  const a = byName["A-weighting (IEC 61672-1)"].build();
   const out = Object.fromEntries(buildCrv(a).points);
   close(out[1000], 0, 1e-6, "A at 1 kHz");
   const near = (m, f) => Object.entries(m).reduce((b, e) => (Math.abs(Math.log(e[0] / f)) < Math.abs(Math.log(b[0] / f)) ? e : b))[1];

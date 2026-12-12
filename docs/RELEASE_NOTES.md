@@ -1,5 +1,8 @@
 # Release notes
 
+## Unreleased
+- Clearer labels: tilt layers say which way a positive value tilts and where 0 dB is; a shelf's dB/oct setting is called its shape, not its slope; Chebyshev says its corner is at −1 dB; Breakpoints only says it rests on an unconfirmed Smaart behaviour; A and C weighting are named after IEC 61672-1; the X-curve presets say how ST 202 measures; and a line under the plot says what was done to the reference trace.
+
 ## v1.2.0 (2026-12-12)
 - GLOBCON CSV export (`.csv`), modelled on a GLOBCON curve file: `FREQUENCY,MAGNITUDE` with 1024 points on a fixed log grid from 10 Hz to 32 kHz, written exactly as the model file is (rewriting its own values gives the same bytes). It always uses its own grid, so the Output grid and trim settings don't apply to it.
 - Reference trace: when the trace is a Smaart transfer function text export, a Download trace with target button writes the same file back with the target subtracted from (or added to) the magnitude, after the trace's offset, smoothing and 0 dB at 1 kHz. Phase and coherence are untouched, so a processor that inverts the file gives a correction that follows the target.

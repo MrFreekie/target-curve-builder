@@ -326,7 +326,7 @@ function startApp() {
     if (!dragging) {
       // A drag changes one point's level (and frequency) only: these are refreshed once, when it ends.
       renderSuggestion();
-      $("eps-field").hidden = doc.grid.simplify !== true;
+      $("eps-field").hidden = $("eps-note").hidden = doc.grid.simplify !== true;
       $("g-simplify").checked = doc.grid.simplify === true;
       $("btn-reset-import").hidden = !doc.original;
       importUi.syncTraceUi();

@@ -118,6 +118,12 @@ export function createImportUi(app, layersUi) {
   function syncTraceUi() {
     const t = app.doc.template;
     $("trace-ctl").hidden = !t;
+    // under the plot, so the line is never read as the measurement exactly as it was taken
+    $("trace-legend").hidden = !t?.show;
+    if (t?.show) {
+      const steps = traceSteps(t);
+      $("trace-legend").textContent = `Solid green line: the reference trace, ${steps.length ? `with ${steps.join(", ")}` : "as measured"}.`;
+    }
     $("btn-trace").textContent = t ? "Replace trace…" : "Import trace…";
     if (!t) return;
     $("trace-info").textContent = `${t.name || "Trace"}: ${t.points.length} points, ${t.points[0][0]} Hz to ${t.points.at(-1)[0]} Hz.`;

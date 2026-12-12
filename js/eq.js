@@ -161,7 +161,7 @@ const aRaw = (f) => 40 * Math.log10(F4) + 80 * Math.log10(f) - 2 * lg(f, F1) - l
 const cRaw = (f) => 40 * Math.log10(F4) + 40 * Math.log10(f) - 2 * lg(f, F1) - 2 * lg(f, F4);
 // RIAA replay: (1 + s 318us) / ((1 + s 3180us)(1 + s 75us)).
 const riaaRaw = (f) => lgOne(logWt(f, 318e-6)) - lgOne(logWt(f, 3180e-6)) - lgOne(logWt(f, 75e-6));
-// FM pre-emphasis: 1 + s tau (tau 75 us in the Americas and Japan, 50 us in Europe), 0 dB at low frequencies.
+// FM pre-emphasis: 1 + s tau (tau 75 us in the Americas and South Korea, 50 us in most other countries), 0 dB at low frequencies.
 const fmDb = (tau) => (f) => lgOne(logWt(f, tau));
 
 /**
@@ -170,8 +170,8 @@ const fmDb = (tau) => (f) => lgOne(logWt(f, tau));
  * @type {Record<string, {label: string, db: (f: number) => number}>}
  */
 export const WEIGHTINGS = {
-  A: { label: "A-weighting (dBA)", db: (f) => aRaw(f) - aRaw(1000) },
-  C: { label: "C-weighting (dBC)", db: (f) => cRaw(f) - cRaw(1000) },
+  A: { label: "A-weighting (IEC 61672-1)", db: (f) => aRaw(f) - aRaw(1000) },
+  C: { label: "C-weighting (IEC 61672-1)", db: (f) => cRaw(f) - cRaw(1000) },
   RIAA: { label: "RIAA playback (replay)", db: (f) => riaaRaw(f) - riaaRaw(1000) },
   FM75: { label: "FM pre-emphasis 75 µs", db: fmDb(75e-6) },
   FM50: { label: "FM pre-emphasis 50 µs", db: fmDb(50e-6) },

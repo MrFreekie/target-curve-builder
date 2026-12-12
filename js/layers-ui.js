@@ -77,6 +77,14 @@ export function createLayersUi(app) {
     return wrap;
   }
 
+  /** A line of help text inside a layer editor. */
+  function note(text) {
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = text;
+    return p;
+  }
+
   function layerTitle(l) {
     return baseTitle(l) + (l.invert === true ? " (inverted)" : "") + (hiddenByGroup(l) ? ` [${groupName(l.group)}, hidden]` : "");
   }
@@ -92,8 +100,8 @@ export function createLayersUi(app) {
       case "fullTilt": return `Full tilt ${l.dbPerOct} dB/oct`;
       case "hpf": return `HPF ${l.fc} Hz ${l.type}${l.slope}`;
       case "lpf": return `LPF ${l.fc} Hz ${l.type}${l.slope}`;
-      case "subBoost": return `Low shelf ${l.db > 0 ? "+" : ""}${l.db} dB below ${l.fc} Hz ${l.type}${l.slope}`;
-      case "hiShelf": return `High shelf ${l.db > 0 ? "+" : ""}${l.db} dB above ${l.fc} Hz ${l.type}${l.slope}`;
+      case "subBoost": return `Low shelf ${l.db > 0 ? "+" : ""}${l.db} dB below ${l.fc} Hz, ${l.type}${l.slope} shape`;
+      case "hiShelf": return `High shelf ${l.db > 0 ? "+" : ""}${l.db} dB above ${l.fc} Hz, ${l.type}${l.slope} shape`;
       case "bell": return `Bell ${l.db > 0 ? "+" : ""}${l.db} dB at ${l.fc} Hz, Q ${Number(l.q.toPrecision(4))} (${Number(qToBw(l.q).toPrecision(3))} oct)`;
       case "hill": return `Hill ${l.db > 0 ? "+" : ""}${l.db} dB at ${l.fc} Hz, ${l.width} oct wide`;
       case "rHpf": return `Resonant HPF ${l.fc} Hz, Q ${l.q}`;
@@ -188,13 +196,16 @@ export function createLayersUi(app) {
       case "points": body.append(pointsEditor(l)); break;
       case "lfTilt":
         body.append(num("dB per octave", "dbPerOct"), num("Pivot (Hz)", "pivot"),
-          num("Floor (Hz, optional)", "floor", { optional: true, placeholder: "none" }));
+          num("Floor (Hz, optional)", "floor", { optional: true, placeholder: "none" }),
+          note("Positive lifts the low end. 0 dB at the pivot and above."));
         break;
       case "fullTilt":
-        body.append(num("dB per octave", "dbPerOct"), num("Pivot (Hz)", "pivot"));
+        body.append(num("dB per octave", "dbPerOct"), num("Pivot (Hz)", "pivot"),
+          note("Positive falls as frequency rises: more level below the pivot, less above it. 0 dB at the pivot."));
         break;
       case "hfTilt":
-        body.append(num("dB per octave", "dbPerOct"), num("Corner (Hz)", "corner"));
+        body.append(num("dB per octave", "dbPerOct"), num("Corner (Hz)", "corner"),
+          note("Positive rolls the top off above the corner. 0 dB at the corner and below."));
         break;
       case "gain": body.append(num("Level (± dB, up to 200)", "db")); break;
       case "bell": {
@@ -231,12 +242,7 @@ export function createLayersUi(app) {
           num("Lower flank width (octaves)", "wLow"),
           num("Upper flank width (octaves)", "wHigh"),
         );
-        {
-          const note = document.createElement("p");
-          note.className = "note";
-          note.textContent = "A narrower flank is a steeper slope. Mesa-style: two raised-cosine shelf steps, each with its own slope.";
-          body.append(note);
-        }
+        body.append(note("A narrower flank is a steeper slope. Mesa-style: two raised-cosine shelf steps, each with its own slope."));
         break;
       case "shape":
         body.append(
@@ -256,8 +262,11 @@ export function createLayersUi(app) {
         body.append(num(l.kind === "subBoost" ? "Low-pass corner (Hz)" : l.kind === "hiShelf" ? "High-pass corner (Hz)" : "Corner frequency (Hz)", "fc"));
         const slopeHost = document.createElement("div");
         const fillSlope = () => {
-          slopeHost.replaceChildren(selectField("Slope (dB/oct)",
+          slopeHost.replaceChildren(selectField(shelf ? "Shape (filter dB/oct)" : "Slope (dB/oct)",
             FILTERS[l.type].allowedSlopes.map((s) => [s, String(s)]), l.slope, (v) => { l.slope = Number(v); update(); }));
+          // a shelf is the gain times the filter's magnitude, so its own slope depends on the gain
+          if (shelf) slopeHost.append(note("Sets how sharp the step is. It is not the shelf's own slope, which also depends on the boost."));
+          if (l.type === "CH1") slopeHost.append(note("Chebyshev is at −1 dB at the corner, not −3 dB, and ripples by 1 dB above or below it."));
         };
         const shelf = l.kind === "subBoost" || l.kind === "hiShelf";
         body.append(selectField("Type", Object.values(FILTERS).filter((f) => !(shelf && f.shelfSafe === false)).map((f) => [f.id, f.label]), l.type, (v) => {

@@ -92,6 +92,7 @@
         </fieldset>
         <div class="field"><label for="g-simplify">Breakpoints only</label><input id="g-simplify" type="checkbox"></div>
         <div class="field" id="eps-field" hidden><label for="g-eps">Max error (dB)</label><input id="g-eps" type="text" inputmode="decimal" autocomplete="off"></div>
+        <p class="note" id="eps-note" hidden>Breakpoints only assumes Smaart draws straight lines between points on its log frequency axis. That has not been confirmed in Smaart yet, so check the curve there before relying on it.</p>
         <div class="field"><label for="trim-low">Low trim (Hz)</label>
           <div class="check-row"><input id="trim-low-on" type="checkbox" aria-label="Use the low trim"><input id="trim-low" type="text" inputmode="decimal" autocomplete="off"></div></div>
         <div class="field"><label for="trim-high">High trim (Hz)</label>
@@ -149,6 +150,7 @@
       <div class="plot-scroll"><svg id="plot" class="plot" aria-describedby="points-table"><title>Target curve plot</title></svg></div>
       <p class="note" id="handle-hint"></p>
       <p class="note">Dashed curve line: Enable is off. Dashed grey line: the imported original.</p>
+      <p class="note" id="trace-legend" hidden></p>
       <section aria-labelledby="h-table">
         <div class="row-head">
           <h2 id="h-table">Exported points</h2>

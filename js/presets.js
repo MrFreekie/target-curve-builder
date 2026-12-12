@@ -297,8 +297,8 @@ export const BUILT_IN_PRESETS = [
     },
   },
   ...[
-    ["A-weighting (dBA)", "A-weighting", { curve: "A" }],
-    ["C-weighting (dBC)", "C-weighting", { curve: "C" }],
+    ["A-weighting (IEC 61672-1)", "A-weighting", { curve: "A" }],
+    ["C-weighting (IEC 61672-1)", "C-weighting", { curve: "C" }],
     ["Inverse A-weighting (large bass boost)", "A-weighting inverted", { curve: "A", invert: true }],
     ["RIAA playback", "RIAA playback", { curve: "RIAA" }],
     ["RIAA recording (inverse of playback)", "RIAA recording", { curve: "RIAA", invert: true }],

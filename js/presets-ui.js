@@ -34,6 +34,10 @@ export function createPresetsUi(app) {
     const ul1 = document.createElement("ul");
     for (const bp of presets.BUILT_IN_PRESETS) ul1.append(row(bp.name, [["Load", () => load(bp.build())]]));
     body.append(ul1);
+    const about = document.createElement("p");
+    about.className = "note";
+    about.textContent = "Cinema X-curve: ST 202 measures an averaged 1/3-octave response with pink noise, so one Smaart transfer function trace is not that measurement. The preset's ±3 dB band is only a guide; the standard allows more at the lowest and highest bands.";
+    body.append(about);
     h("Saved in this browser");
     const ul2 = document.createElement("ul");
     const names = presets.listPresets();
