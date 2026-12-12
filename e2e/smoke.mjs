@@ -33,12 +33,20 @@ function findBrowser() {
   return found;
 }
 
+// for the dead-network test: leave the next request for the page unanswered, then serve a "newer" stylesheet
+let hangPageOnce = false;
+let newerCss = false;
+let servedNewer = 0;
+const hung = [];
 const server = http.createServer(async (req, res) => {
   try {
     const path = new URL(req.url, "http://x").pathname;
     const file = join(root, path.endsWith("/") ? `${path}index.html` : path);
     if (!file.startsWith(root)) throw new Error("outside");
-    const body = await readFile(file);
+    if (hangPageOnce && path === "/") { hangPageOnce = false; hung.push(res); return; }
+    let body = await readFile(file);
+    if (newerCss && path === "/css/app.css") servedNewer++;
+    if (newerCss && path === "/css/app.css") body = Buffer.concat([body, Buffer.from("/* newer */")]);
     res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream", etag: `"${body.length}"`, "cache-control": "no-cache" });
     res.end(body);
   } catch {
@@ -495,6 +503,23 @@ try {
     }
     await send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     assert.ok(loaded, "the page loaded and drew a curve with no network");
+  });
+
+  await test("a network that doesn't answer opens the saved copy, then says a newer version is ready", async () => {
+    await open("/?fresh");
+    await run(`await navigator.serviceWorker.ready; if (!navigator.serviceWorker.controller) await new Promise(r => setTimeout(r, 500)); return true;`);
+    hangPageOnce = true;
+    newerCss = true;
+    await send("Page.navigate", { url: `${base}/` });
+    let told = false;
+    for (let i = 0; i < 80 && !told; i++) {
+      await settle(150);
+      try { told = await run('return /newer version of the app is ready/i.test(document.getElementById("notice").textContent);'); } catch { /* still loading */ }
+    }
+    newerCss = false;
+    for (const res of hung.splice(0)) res.destroy();
+    assert.equal(hangPageOnce, false, "the page request did hang");
+    assert.ok(told, `the page opened from the saved copy and showed the notice; ${JSON.stringify(await run('return { notice: document.getElementById("notice").textContent, controlled: !!navigator.serviceWorker.controller, ready: document.readyState };'))}, newer css served: ${servedNewer}`);
   });
 
   await test("Keep original grid: an added point is exported and its handle sits on it; a point past the import is named, not lost", async () => {

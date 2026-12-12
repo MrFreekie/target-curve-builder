@@ -1,6 +1,7 @@
 # Release notes
 
 ## Unreleased
+- Offline: on a network that is joined but not answering, the app now opens from its saved copy after 3 seconds instead of hanging, and says so if a newer version then arrives. Only the app's own files are saved. There is now a home-screen icon for iPad and iPhone.
 - Clearer labels: tilt layers say which way a positive value tilts and where 0 dB is; a shelf's dB/oct setting is called its shape, not its slope; Chebyshev says its corner is at −1 dB; Breakpoints only says it rests on an unconfirmed Smaart behaviour; A and C weighting are named after IEC 61672-1; the X-curve presets say how ST 202 measures; and a line under the plot says what was done to the reference trace.
 
 ## v1.2.0 (2026-12-12)

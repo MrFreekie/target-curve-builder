@@ -585,12 +585,18 @@ function startApp() {
     layersUi.renderLayers();
     update();
   }
+  return { showNotice };
 }
 
 if (typeof document !== "undefined") {
-  startApp();
+  const { showNotice } = startApp();
   // Offline use: keep a copy of the app for next time (only where browsers allow it: https or localhost).
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+    // the worker sends this when the page came from the saved copy and the server turned out to have a newer one
+    navigator.serviceWorker.addEventListener("message", (e) => {
+      if (e.data?.type === "tcb-updated") showNotice(["A newer version of the app is ready. Reload the page to use it."]);
+    });
+    navigator.serviceWorker.startMessages();
     navigator.serviceWorker.register("sw.js").catch(() => { /* the app works the same without it */ });
   }
 }
