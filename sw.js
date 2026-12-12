@@ -5,7 +5,7 @@
 // good copy when offline. The first visit also saves the whole app, so a second visit works with no network at all.
 // When you change any file below or add a module, add it to FILES (tests/sw.test.mjs checks the list is complete)
 // and change VERSION for a release.
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const CACHE = `tcb-${VERSION}`;
 const FILES = [
   "./",

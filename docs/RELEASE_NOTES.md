@@ -1,12 +1,23 @@
 # Release notes
 
-## Unreleased
+## v1.2.0 (2026-12-12)
 - GLOBCON CSV export (`.csv`), modelled on a GLOBCON curve file: `FREQUENCY,MAGNITUDE` with 1024 points on a fixed log grid from 10 Hz to 32 kHz, written exactly as the model file is (rewriting its own values gives the same bytes). It always uses its own grid, so the Output grid and trim settings don't apply to it.
 - Reference trace: when the trace is a Smaart transfer function text export, a Download trace with target button writes the same file back with the target subtracted from (or added to) the magnitude, after the trace's offset, smoothing and 0 dB at 1 kHz. Phase and coherence are untouched, so a processor that inverts the file gives a correction that follows the target.
 - Reference trace options: Smoothing at LF (wider at 20 Hz, easing to the main smoothing by 20 kHz), Peak bias (the line rides over peaks and largely ignores dips and nulls), Ignore low coherence (bins below a threshold are left out), and Set 0 dB at the 1 to 4 kHz average as an alternative to 1 kHz.
+- About is now a pop-out opened from the top bar, and a tagline sits under the title.
+- Long Points layers added from a file or a trace stay collapsed.
+- Interface polish: press feedback, hover effects only where there is a mouse, short fades for notices and dialogs, and reduced-motion support.
+- Keep original grid: points you add or move now show up in the export. An unedited import still exports byte for byte. A point outside the imported range is named in a warning.
+- Gain, shelf and point levels are limited to ±200 dB, and imported header values are checked like a saved curve's, with a warning when one is replaced. A saved curve with a level beyond that no longer loads; its text is kept in the browser under `tcb-autosave-bad`.
+- A curve that fails to draw at startup is backed up before the app starts a new one.
+- Editing and saving: number boxes and the points table refuse out-of-range input with a reason; autosave only overwrites the last good copy with a curve that loads; the Add buttons stop at the layer and point limits; a curve too big for a link is refused with a message.
+- Import: files with CR or mixed line endings load; rows with decimal commas or at 0 Hz and below are skipped and counted instead of misread; Save preset as JSON no longer fails.
+- Trace download: very long traces work, rows the app doesn't process are kept in place, repeated frequencies get the target too, and the message says exactly what was applied.
+- Faster: dragging redraws once per frame, and large unsorted Points layers no longer slow every edit.
+- GLOBCON has only been checked against one model file; whether it accepts files with other contents is not yet confirmed.
+- Behind the scenes: `app.js` is split into the Layers panel, Import (files, trace, shared links), Presets and a few small helpers, with more browser tests.
 
 ## v1.1.0 (2026-11-11)
-- Behind the scenes: the 1,300-line `app.js` is split into the Layers panel, Import (files, trace, shared links), Presets and a few small helpers, each in its own file, with more browser tests covering every layer type, the trace, import and presets.
 - Works offline: after the first visit the app opens with no network (a service worker keeps a copy), and it can be installed from the browser. It re-checks the server every time it is online, so an old copy is never used while a new one exists.
 - Search and sharing: a proper page title and description, a short About section, a preview image, a sitemap and robots file.
 - Browser regression tests (`node e2e/smoke.mjs`) drive a real headless Chrome or Edge through loading, import, editing, undo, shared links, a broken autosave, layout at four widths and offline start. They run in the project's checks on every push.
