@@ -1,5 +1,5 @@
 // UI state and wiring. Maths lives in curve.js / layers.js; file formats in formats/.
-import { evaluate, exportRange, layerGhosts, visibleLayers } from "./curve.js";
+import { evaluate, exportRange, layerGhosts, stepFrequency, visibleLayers } from "./curve.js";
 import { buildCrv } from "./build.js";
 
 import { getAdapter, writableAdapters } from "./formats/index.js";
@@ -40,7 +40,23 @@ function startApp() {
     : lostAutosave ? [`The autosaved curve couldn't be restored (${lostAutosave}), so a new curve was started.${lostKept ? ` ${presets.BACKUP_NOTE}` : ""}`] : [];
   let shownMessages = ""; // the messages the notice already showed, so the next edit can clear them
   const expanded = new Set();
-  const plot = createPlot($("plot"), { onDragStart: dragStart, onDrag: dragMove, onDragEnd: dragEnd, onNudge: nudge });
+  const plot = createPlot($("plot"), { onDragStart: dragStart, onDrag: dragMove, onDragEnd: dragEnd, onNudge: nudge, onNudgeHz: nudgeHz });
+  const bar = document.querySelector(".topbar");
+  new ResizeObserver(() => document.documentElement.style.setProperty("--bar", `${bar.offsetHeight}px`)).observe(bar);
+
+  // ---- messages for screen readers: things that happen away from the focused control
+  let toSay = [];
+  /** Have a screen reader say this. Messages from one action are said together, and the same words twice are said twice. */
+  function announce(text) {
+    toSay.push(text);
+    if (toSay.length > 1) return;
+    setTimeout(() => {
+      const p = document.createElement("p");
+      p.textContent = toSay.join(" ");
+      toSay = [];
+      $("announce").replaceChildren(p);
+    }, 100);
+  }
 
   // ---- undo / redo / autosave
   const edits = createHistory({ start: JSON.stringify(doc), max: 100, coalesceMs: 800 });
@@ -88,6 +104,7 @@ function startApp() {
   function setDoc(next) {
     doc = next;
     expanded.clear();
+    announce(`Now editing ${doc.props.name || "a curve with no name"}.`);
     refreshAll();
   }
 
@@ -106,13 +123,13 @@ function startApp() {
   function undo() {
     if (dragging) return;
     const json = edits.undo();
-    if (json !== null) restore(json);
+    if (json !== null) { restore(json); announce("Undone."); }
   }
 
   function redo() {
     if (dragging) return;
     const json = edits.redo();
-    if (json !== null) restore(json);
+    if (json !== null) { restore(json); announce("Redone."); }
   }
 
   function refreshAll(focus) {
@@ -170,6 +187,19 @@ function startApp() {
     if (!l || !l.points[i]) return;
     const next = Math.round((l.points[i][1] + (l.invert === true ? -d : d)) * 100) / 100;
     l.points[i][1] = Math.max(-LEVEL_LIMIT, Math.min(LEVEL_LIMIT, next)); // the most a saved point can hold
+    if (expanded.has(l.id)) layersUi.renderLayers();
+    update();
+  }
+  /** Move a point up or down one step in frequency. Points stay in order, so passing a neighbour changes its index. */
+  function nudgeHz(i, dir) {
+    const l = pointsLayer();
+    const p = l?.points[i];
+    if (!p) return;
+    const to = stepFrequency(p[0], dir, l.points.filter((q) => q !== p).map((q) => q[0]), exportRange(doc));
+    if (to === p[0]) return;
+    p[0] = to;
+    l.points.sort((a, b) => a[0] - b[0]);
+    plot.follow(l.points.indexOf(p));
     if (expanded.has(l.id)) layersUi.renderLayers();
     update();
   }
@@ -296,6 +326,7 @@ function startApp() {
     const host = $("notice");
     host.replaceChildren();
     host.hidden = msgs.length === 0;
+    if (msgs.length) announce(msgs.join(" "));
     for (const m of msgs) {
       const p = document.createElement("p");
       p.textContent = m;
@@ -321,6 +352,7 @@ function startApp() {
     b.dataset.name = name;
   }
 
+  let shownChecks = "";
   function update() {
     track();
     if (!dragging) {
@@ -341,7 +373,7 @@ function startApp() {
     if (linesOnly) hint.textContent = "Points are hidden (lines only). Untick Hide points to drag them.";
     else if (!hl) hint.textContent = "Switch on a Points layer to drag points on the plot.";
     else if (hl.points.length > 200) hint.textContent = "This Points layer has more than 200 points, so drag handles are hidden. Edit values in the layer's table.";
-    else hint.textContent = "Drag a point to change its level. Hold Shift to move its frequency too. With a point focused: Up/Down nudge, Left/Right switch point.";
+    else hint.textContent = "Drag a point to change its level. Hold Shift to move its frequency too. With a point focused: Up/Down change its level, Shift+Left/Right move its frequency, Left/Right switch point.";
     if (hl && hl.points.length && hl.points.length <= 200) {
       try {
         handles = evaluate(doc, hl.points.map((pt) => pt[0])).map(([f, g], i) => ({ f, g, i }));
@@ -355,7 +387,7 @@ function startApp() {
       // The axis always shows the full 20 Hz to 20 kHz; only the curve is cropped by the trim.
       handles, wide: doc.props.format === "smaart-spectrum", yRange: doc.props.format === "smaart-spectrum" ? null : zoom, yOffset, hidePoints: linesOnly,
       extra: wavelengthLabel, // the hover readout also shows the wavelength at 343 m/s; the points table and the export never do
-      ghosts: layersUi.isGhostsOn() ? layerGhosts(doc).map((g) => ({ points: g.points, hue: layersUi.ghostHue(g.index), title: layersUi.layerTitle(doc.layers[g.index]) })) : [],
+      ghosts: layersUi.isGhostsOn() ? layerGhosts(doc).map((g) => ({ points: g.points, hue: layersUi.ghostHue(g.index), number: g.index + 1, title: layersUi.layerTitle(doc.layers[g.index]) })) : [],
       points, original: doc.original, template: doc.template && doc.template.show ? traceCurve(doc.template) : null, templateName: doc.template?.name, color: doc.props.color, line: Number(doc.props.line) || 2,
       tolerance: Number(doc.props.tolerance) || 0, useTolerance: !!doc.props.useTolerance, show: !!doc.props.show,
       description: points.length
@@ -378,19 +410,16 @@ function startApp() {
       tbody.replaceChildren(rows);
     }
     if (dragging) return; // the export checks are listed again when the drag ends
-    const list = $("validation");
-    list.replaceChildren();
-    for (const i of issues) {
-      const li = document.createElement("li");
-      li.className = i.level;
-      li.textContent = i.message;
-      list.append(li);
-    }
-    if (ok) {
-      const li = document.createElement("li");
-      li.className = "ok";
-      li.textContent = "Ready to export.";
-      list.append(li);
+    const checks = issues.map((i) => [i.level, i.message]);
+    if (ok) checks.push(["ok", "Ready to export."]);
+    if (JSON.stringify(checks) !== shownChecks) { // the list is a live region: rebuilt only when it says something new
+      shownChecks = JSON.stringify(checks);
+      $("validation").replaceChildren(...checks.map(([level, message]) => {
+        const li = document.createElement("li");
+        li.className = level;
+        li.textContent = message;
+        return li;
+      }));
     }
     $("btn-export").disabled = !ok;
   }
@@ -436,6 +465,7 @@ function startApp() {
     document.body.append(a);
     a.click();
     a.remove();
+    announce(`Downloaded ${name}.`);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
@@ -544,12 +574,13 @@ function startApp() {
       ta.remove();
     }
     btn.textContent = ok ? "Copied" : "Copy failed";
+    announce(ok ? "Points copied." : "Copy failed.");
     setTimeout(() => { btn.textContent = "Copy as text"; }, 1500);
   });
 
   // ---- the panels that live in their own modules
   const app = {
-    $, update, refreshAll, setDoc, showNotice, renderNotice, download, expanded,
+    $, update, refreshAll, setDoc, showNotice, renderNotice, announce, download, expanded,
     get doc() { return doc; },
     set doc(v) { doc = v; },
     get messages() { return importMessages; },

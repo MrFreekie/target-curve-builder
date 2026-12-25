@@ -124,7 +124,9 @@ async function open(path) {
 const settle = (ms = 300) => new Promise((r) => setTimeout(r, ms));
 
 const results = [];
+const only = process.argv[2] ? new RegExp(process.argv[2], "i") : null; // node e2e/smoke.mjs "drag|offline" runs only the tests whose names match
 async function test(name, fn) {
+  if (only && !only.test(name)) return;
   try {
     await fn();
     results.push([true, name]);
@@ -606,6 +608,190 @@ try {
     assert.match(r.notice, /tcb-autosave-bad/);
     await open("/?fresh");
     assert.equal(await run('return localStorage.getItem("tcb-autosave-bad")'), text, "?fresh doesn't touch the copy");
+  });
+
+  // ---- accessibility and touch
+  const size = (width, height, mobile = false) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
+  const press = async (key, modifiers = 0) => {
+    const extra = key === "Enter" ? { text: "\r", windowsVirtualKeyCode: 13 } : key === "Tab" ? { windowsVirtualKeyCode: 9 } : {};
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, modifiers, ...extra });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, modifiers, ...extra });
+    await settle(60);
+  };
+  const SHIFT = 8;
+
+  await test("touch targets are at least 44 px: every control, tick box and point handle, on an iPad and a phone", async () => {
+    for (const [w, h] of [[1024, 768], [820, 1180], [375, 800]]) {
+      await size(w, h, w < 600);
+      await open("/?fresh");
+      const small = await run(`const wait = (ms) => new Promise(r => setTimeout(r, ms)); const bad = [];
+        const check = (host) => { for (const e of host.querySelectorAll("button, select, input:not([type=file]), a.bmc")) {
+          const box = e.matches("[type=checkbox], [type=radio]") ? e.closest("label") ?? e : e;
+          const r = box.getBoundingClientRect(); if (!r.width) continue; // not shown
+          if (r.height < 43.9 || r.width < 43.9) bad.push((e.id || e.getAttribute("aria-label") || e.textContent || e.type) + " " + r.width.toFixed(0) + "x" + r.height.toFixed(0));
+        } };
+        for (const t of document.querySelectorAll("#layers .title")) if (/Points/.test(t.textContent)) { t.click(); break; }
+        document.getElementById("g-simplify").click(); await wait(200);
+        check(document.body);
+        for (const c of document.querySelectorAll("#plot .handle")) { const r = c.getBoundingClientRect(); if (r.width < 43.9) bad.push("plot handle " + r.width.toFixed(1)); }
+        document.getElementById("btn-presets").click(); await wait(350); check(document.getElementById("dlg-presets"));
+        return bad;`);
+      assert.deepEqual(small, [], `${w}px wide`);
+    }
+    await send("Emulation.clearDeviceMetricsOverride");
+  });
+
+  await test("a layer's delete button stands apart from its up and down buttons, and the name keeps its room", async () => {
+    for (const w of [375, 1024, 1400]) {
+      await size(w, 800, w < 600);
+      await open("/?fresh");
+      const r = await run(`const ghosts = document.getElementById("btn-ghosts"); if (ghosts.getAttribute("aria-pressed") !== "true") ghosts.click(); await new Promise(r => setTimeout(r, 100));
+        const li = document.querySelector("#layers li.layer"); const b = (a) => li.querySelector('[data-action="' + a + '"]').getBoundingClientRect();
+        const out = { gap: b("del").left - b("down").right, title: b("toggle").width }; // the tightest case: ghost numbers shown
+        ghosts.click(); return out;`);
+      assert.ok(r.gap >= 14, `${w}px wide: ${r.gap}px between down and delete`);
+      assert.ok(r.title >= 80, `${w}px wide: the title is ${r.title}px`);
+    }
+    await send("Emulation.clearDeviceMetricsOverride");
+  });
+
+  await test("Shift+Left/Right moves a focused point's frequency by 1/24 octave, past its neighbour, with the focus following", async () => {
+    await open("/?fresh");
+    const state = `const pts = [...document.querySelectorAll("#layers .pts-table tbody tr")].map(t => Number(t.querySelector("input").value));
+      const a = document.activeElement; return { pts, handle: a.dataset.handle, f: Number(a.dataset.f), g: Number(a.dataset.g), label: a.getAttribute("aria-label") };`;
+    await run(`const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      document.querySelector("#layers li.layer .title").click(); await wait(100);
+      const type = (label, v) => { const i = document.querySelector('#layers .pts-table input[aria-label="' + label + '"]'); i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); };
+      type("Point 1 Hz", "1000"); type("Point 1 dB", "5"); type("Point 2 Hz", "1040"); await wait(100);
+      document.querySelector('#plot .handle[data-handle="0"]').focus();`);
+    await press("ArrowRight", SHIFT);
+    let r = await run(state);
+    assert.ok(Math.abs(r.f - 1000 * 2 ** (1 / 24)) < 0.01, `moved to ${r.f}`);
+    assert.equal(r.handle, "0");
+    await press("ArrowRight", SHIFT);
+    r = await run(state);
+    assert.deepEqual([r.handle, r.g, r.pts[0]], ["1", 5, 1040], "the same point is still focused after it passed its neighbour");
+    assert.match(r.label, /Point 2, 1\.06 kHz/);
+    await press("ArrowLeft", SHIFT); await press("ArrowLeft", SHIFT);
+    r = await run(state);
+    assert.deepEqual([r.handle, r.f], ["0", 1000]);
+    // plain arrows still switch point and nudge the level
+    await press("ArrowRight");
+    assert.equal((await run(state)).handle, "1");
+    await press("ArrowLeft"); await press("ArrowUp");
+    assert.equal((await run(state)).g, 5.5);
+    // a trim is as far as it goes, so the handle never disappears from under the keyboard
+    await run(`const lo = document.getElementById("trim-low"); lo.value = "990"; lo.dispatchEvent(new Event("input", { bubbles: true })); await new Promise(r => setTimeout(r, 100)); document.querySelector('#plot .handle[data-handle="0"]').focus();`);
+    await press("ArrowLeft", SHIFT); await press("ArrowLeft", SHIFT);
+    assert.equal((await run(state)).f, 990);
+  });
+
+  await test("undo, redo, moving, deleting and notices are announced, and unchanged export checks are not read out again", async () => {
+    await open("/?fresh");
+    const r = await run(`const wait = (ms) => new Promise(r => setTimeout(r, ms)); const live = document.getElementById("announce"); await wait(300); // the notice from ?fresh is said first
+      const said = async (fn) => { fn(); await wait(250); return live.textContent; };
+      const ok = document.querySelector("#validation li"); const act = (i, a) => document.querySelectorAll("#layers li.layer")[i].querySelector('[data-action="' + a + '"]');
+      const name = act(0, "toggle").textContent.slice(2);
+      const out = { role: live.getAttribute("role"), name };
+      out.moved = await said(() => act(0, "down").click());
+      out.deleted = await said(() => act(1, "del").click());
+      out.undo = await said(() => document.getElementById("btn-undo").click());
+      const first = live.firstChild;
+      out.undoAgain = await said(() => document.getElementById("btn-undo").click());
+      out.fresh = live.firstChild !== first; // the same words again are a new node, so they are read again
+      out.redo = await said(() => document.getElementById("btn-redo").click());
+      out.sameNode = document.querySelector("#validation li") === ok;
+      const dt = new DataTransfer(); dt.items.add(new File(["nonsense"], "bad.crv"));
+      const inp = document.getElementById("file-import"); inp.files = dt.files;
+      out.notice = await said(() => inp.dispatchEvent(new Event("change")));
+      return out;`);
+    assert.equal(r.role, "status");
+    assert.equal(r.moved, `Moved ${r.name} down: layer 2 of 6.`);
+    assert.equal(r.deleted, `Deleted ${r.name}.`);
+    assert.deepEqual([r.undo, r.undoAgain, r.redo], ["Undone.", "Undone.", "Redone."]);
+    assert.ok(r.fresh);
+    assert.ok(r.sameNode, "the export checks weren't rebuilt");
+    assert.match(r.notice, /Couldn't import bad\.crv/);
+  });
+
+  await test("the first Tab stop skips to the plot", async () => {
+    await open("/?fresh");
+    await press("Tab");
+    const link = await run(`const a = document.activeElement; const r = a.getBoundingClientRect(); return { text: a.textContent, shown: r.width > 44 && r.top >= 0 };`);
+    assert.deepEqual(link, { text: "Skip to the plot", shown: true });
+    await press("Enter");
+    assert.equal(await run("return document.activeElement.id"), "main");
+    await press("Tab");
+    assert.equal(await run("return document.activeElement.id"), "zoom-auto");
+  });
+
+  await test("on touch, a swipe over the plot scrolls the page and a drag on a point moves only the point", async () => {
+    await size(1024, 700);
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    try {
+      await open("/?fresh");
+      const at = await run(`window.scrollTo(0, 0); await new Promise(r => setTimeout(r, 100)); const b = document.getElementById("plot").getBoundingClientRect();
+        const c = document.querySelector('#plot .handle[data-handle="1"]'); const h = c.getBoundingClientRect();
+        return { bg: [b.left + b.width / 2, b.top + b.height * 0.8], handle: [h.left + h.width / 2 - 4, h.top + h.height / 2], g: Number(c.dataset.g) };`);
+      const swipe = async ([x, y], dy) => {
+        await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        for (let i = 1; i <= 8; i++) { await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + (dy * i) / 8 }] }); await settle(16); }
+        await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await settle(400);
+        return run(`return { y: window.scrollY, g: Number(document.querySelector('#plot .handle[data-handle="1"]').dataset.g) };`);
+      };
+      const dragged = await swipe(at.handle, -80);
+      assert.equal(dragged.y, 0, "the page stayed still");
+      assert.ok(dragged.g > at.g + 3, `the point moved from ${at.g} to ${dragged.g} dB`);
+      const scrolled = await swipe(at.bg, -160);
+      assert.ok(scrolled.y > 60, `the page scrolled ${scrolled.y}px`);
+      assert.equal(scrolled.g, dragged.g);
+    } finally {
+      await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      await send("Emulation.clearDeviceMetricsOverride");
+    }
+  });
+
+  await test("each layer ghost has a number on the plot that matches its row, inside the plot and clear of the others", async () => {
+    await open("/?fresh");
+    const r = await run(`for (const c of document.querySelectorAll("#layers [data-action=on]")) if (!c.checked) c.click();
+      const ghosts = document.getElementById("btn-ghosts"); if (ghosts.getAttribute("aria-pressed") === "true") ghosts.click();
+      const shown = () => [...document.querySelectorAll("#layers .ghost-no")].filter(e => e.getBoundingClientRect().width).map(e => e.textContent);
+      const before = shown();
+      ghosts.click(); await new Promise(r => setTimeout(r, 200));
+      const rows = shown(); const marks = [...document.querySelectorAll("#plot .ghost-mark")];
+      const labels = marks.map(m => m.textContent); const b = document.querySelector("#plot .frame").getBoundingClientRect(); const rs = marks.map(m => m.getBoundingClientRect());
+      const inside = rs.every(r => r.left >= b.left - 1 && r.right <= b.right + 1 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1);
+      let overlaps = 0; rs.forEach((p, i) => rs.slice(i + 1).forEach(q => { if (p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom) overlaps++; }));
+      ghosts.click();
+      return { before, rows, labels, inside, overlaps };`);
+    assert.deepEqual(r.before, []);
+    assert.ok(r.rows.length >= 5, `${r.rows.length} ghosts`);
+    assert.deepEqual(r.labels, r.rows);
+    assert.deepEqual([r.inside, r.overlaps], [true, 0]);
+  });
+
+  await test("the top bar stays in view on a tablet or desktop, never hides the focused control, and scrolls away on a phone", async () => {
+    for (const [w, h, stays] of [[1400, 900, true], [1024, 768, true], [768, 1024, true], [375, 800, false], [844, 390, false]]) {
+      await size(w, h, !stays);
+      await open("/?fresh");
+      const r = await run(`const bar = document.querySelector(".topbar"); const frame = () => new Promise(r => setTimeout(r, 80));
+        window.scrollTo(0, 600); await frame(); const top = bar.getBoundingClientRect().top;
+        window.scrollTo(0, document.body.scrollHeight); await frame(); document.getElementById("p-name").focus(); await frame();
+        return { top, height: bar.getBoundingClientRect().height, bar: bar.getBoundingClientRect().bottom, box: document.getElementById("p-name").getBoundingClientRect().top };`);
+      if (stays) assert.equal(r.top, 0, `${w}x${h}`); else assert.ok(r.top < -100, `${w}x${h}: scrolled away`);
+      assert.ok(r.box >= r.bar, `${w}x${h}: the focused box (${r.box}) is below the bar (${r.bar})`);
+    }
+    await send("Emulation.clearDeviceMetricsOverride");
+  });
+
+  await test("dialogs fit a short screen and scroll inside", async () => {
+    await size(844, 390, true);
+    await open("/?fresh");
+    const r = await run(`const out = []; for (const id of ["about", "presets"]) { document.getElementById("btn-" + id).click(); await new Promise(r => setTimeout(r, 300));
+      const d = document.getElementById("dlg-" + id); const b = d.getBoundingClientRect(); out.push([b.top >= 8 && b.bottom <= innerHeight - 8, d.scrollHeight > d.clientHeight, getComputedStyle(d).overflowY]); d.close(); } return out;`);
+    assert.deepEqual(r, [[true, true, "auto"], [true, true, "auto"]]);
+    await send("Emulation.clearDeviceMetricsOverride");
   });
 
   await test("nothing was logged as an error along the way", async () => {

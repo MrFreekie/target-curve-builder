@@ -1,6 +1,10 @@
 # Release notes
 
 ## Unreleased
+- Touch: every button, box, tick box and plot point has a target of at least 44 px; a layer's delete button stands apart from its up and down buttons; swiping over the plot scrolls the page instead of getting stuck, and tapping it reads the curve there; where points are close together, the one nearest your finger is picked. The top bar with Undo and Export stays in view on a tablet or desktop.
+- Keyboard: with a point on the plot focused, Shift+Left/Right moves its frequency by 1/24 octave. The first Tab stop skips to the plot.
+- Easier to see: stronger outlines on buttons and boxes in both themes, numbers on the layer ghosts that match the layer list, and a quieter Buy me a beer button.
+- Screen readers are told what undo, redo, moving, deleting, opening, copying and downloading did, and no longer hear unchanged export checks after every edit.
 - Offline: on a network that is joined but not answering, the app now opens from its saved copy after 3 seconds instead of hanging, and says so if a newer version then arrives. Only the app's own files are saved. There is now a home-screen icon for iPad and iPhone.
 - Clearer labels: tilt layers say which way a positive value tilts and where 0 dB is; a shelf's dB/oct setting is called its shape, not its slope; Chebyshev says its corner is at −1 dB; Breakpoints only says it rests on an unconfirmed Smaart behaviour; A and C weighting are named after IEC 61672-1; the X-curve presets say how ST 202 measures; and a line under the plot says what was done to the reference trace.
 

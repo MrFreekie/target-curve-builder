@@ -12,7 +12,7 @@ import { qToBw, bwToQ } from "./bandwidth.js";
  * @param {object} app the context from app.js: $, update, showNotice, expanded and the live `doc`.
  */
 export function createLayersUi(app) {
-  const { $, update, showNotice, expanded } = app;
+  const { $, update, showNotice, announce, expanded } = app;
   let uid = 0;
   // How the bell's width is typed: "q" or "bw" (octaves). A view setting kept in this browser only.
   let qMode = "q";
@@ -329,6 +329,13 @@ export function createLayersUi(app) {
       on.dataset.action = "on";
       on.setAttribute("aria-label", label);
       on.addEventListener("change", () => { l.on = on.checked; li.classList.toggle("off", !l.on); stripe(li, l, i); update(); });
+      const hit = document.createElement("label"); // a 44 px target around the tick box
+      hit.className = "hit";
+      hit.append(on);
+      const no = document.createElement("span"); // the number its ghost has on the plot (shown while ghosts are on)
+      no.className = "ghost-no";
+      no.setAttribute("aria-hidden", "true");
+      no.textContent = String(i + 1);
       const title = document.createElement("button");
       title.type = "button";
       title.className = "title";
@@ -351,16 +358,18 @@ export function createLayersUi(app) {
         const j = app.doc.layers.indexOf(mine[pos + d]);
         [app.doc.layers[i], app.doc.layers[j]] = [app.doc.layers[j], app.doc.layers[i]];
         renderLayers([l.id, action]);
+        announce(`Moved ${layerTitle(l)} ${action}: layer ${pos + d + 1} of ${mine.length}.`);
         update();
       };
       const remove = () => {
         const next = mine[pos + 1] ?? mine[pos - 1];
+        announce(`Deleted ${layerTitle(l)}.`); // while it is still in the document: its title looks up its group
         app.doc.layers.splice(i, 1);
         expanded.delete(l.id);
         renderLayers(next ? [next.id, "toggle"] : ["", "add"]);
         update();
       };
-      head.append(on, title,
+      head.append(hit, no, title,
         icon("↑", "up", "Move up", move(-1, "up"), pos === 0),
         icon("↓", "down", "Move down", move(1, "down"), pos === mine.length - 1),
         icon("✕", "del", "Delete", remove));

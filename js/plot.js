@@ -45,9 +45,9 @@ function formatDb(g) {
 /**
  * Create a plot inside an <svg> element.
  * @param {SVGSVGElement} svg
- * @param {{onDragStart?: Function, onDrag?: Function, onDragEnd?: Function, onNudge?: Function}} [callbacks]
- *   Handle callbacks: onDragStart(i), onDrag(i, dDb, hzOrNull), onDragEnd(i), onNudge(i, dDb).
- * @returns {{render(model: object): void}}
+ * @param {{onDragStart?: Function, onDrag?: Function, onDragEnd?: Function, onNudge?: Function, onNudgeHz?: Function}} [callbacks]
+ *   Handle callbacks: onDragStart(i), onDrag(i, dDb, hzOrNull), onDragEnd(i), onNudge(i, dDb), onNudgeHz(i, 1 or -1).
+ * @returns {{render(model: object): void, follow(i: number): void}}
  */
 export function createPlot(svg, callbacks = {}) {
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -74,6 +74,14 @@ export function createPlot(svg, callbacks = {}) {
   svg.append(defs, layers.grid, layers.clipped, layers.handles, layers.hover);
   let drag = null;
   let rovingIndex = 0;
+  let followTo = null; // the index the focused point is about to have, when moving it changes the order
+  // The handles' target radius in SVG units: 22 px on screen however small the plot is drawn.
+  let hitR = 22;
+  new ResizeObserver(([entry]) => {
+    if (!entry.contentRect.width) return;
+    hitR = Math.max(22, (22.2 * W) / entry.contentRect.width);
+    for (const h of layers.handles.querySelectorAll(".handle")) h.setAttribute("r", hitR);
+  }).observe(svg);
 
   const hoverLine = el("line", { class: "hover-line", y1: M.t, y2: M.t + PH, visibility: "hidden" });
   const hoverDot = el("circle", { class: "hover-dot", r: 4, visibility: "hidden" });
@@ -124,10 +132,47 @@ export function createPlot(svg, callbacks = {}) {
     layers.grid.append(el("rect", { x: M.l, y: M.t, width: PW, height: PH, class: "frame" }));
   }
 
+  /**
+   * Number each ghost on its line. Each number goes where its line is furthest from the other lines and numbers.
+   * All ghosts share one list of frequencies (layerGhosts).
+   */
+  function drawGhostMarks(ghosts, curve) {
+    if (!ghosts.length) return;
+    const freqs = ghosts[0].points.map((p) => p[0]);
+    const spots = [];
+    for (let k = 0, i = 0; k < 36; k++) {
+      const x = M.l + 14 + (k / 35) * (PW - 28);
+      while (i < freqs.length - 1 && xOf(freqs[i]) < x) i++;
+      spots.push({ x: xOf(freqs[i]), ys: ghosts.map((gh) => yOf(gh.points[i][1])), own: curve.length > 1 ? yOf(interpPoints(freqs[i], curve)) : Infinity });
+    }
+    const placed = [];
+    ghosts.forEach((gh, n) => {
+      let best = null;
+      for (const { x, ys, own } of spots) {
+        const y = ys[n];
+        if (x < M.l + 13 || x > M.l + PW - 13 || y < M.t + 10 || y > M.t + PH - 10) continue; // the number must be in view
+        const lines = Math.min(30, Math.abs(own - y), ...ys.filter((_, j) => j !== n).map((v) => Math.abs(v - y)));
+        const marks = Math.min(60, ...placed.map((p) => Math.max(Math.abs(p.x - x), Math.abs(p.y - y))));
+        const score = lines + marks - (placed.some((p) => Math.abs(p.x - x) < 27 && Math.abs(p.y - y) < 20) ? 1000 : 0);
+        if (!best || score > best.score) best = { x, y, score };
+      }
+      if (!best) return; // the whole line is out of view
+      placed.push(best);
+      const text = String(gh.number);
+      const w = 10 + 8 * text.length;
+      const mark = el("g", { class: "ghost-mark", "aria-hidden": "true" });
+      const box = el("rect", { x: best.x - w / 2, y: best.y - 8.5, width: w, height: 17, rx: 4 });
+      box.style.stroke = ghostColour(gh);
+      mark.append(box, el("text", { x: best.x, y: best.y + 4.5, "text-anchor": "middle" }, text));
+      layers.clipped.append(mark);
+    });
+  }
+  const ghostColour = (gh) => `hsl(${Number(gh.hue) || 0} 70% var(--ghost-l, 62%))`; // set through the CSSOM so the page needs no inline styles
+
   const path = (pts) => pts.map(([f, g], i) => `${i ? "L" : "M"}${xOf(f).toFixed(2)},${yOf(g).toFixed(2)}`).join(" ");
 
   /**
-   * @param {{points: number[][], original?: number[][]|null, template?: number[][]|null, templateName?: string, yRange?: number|null, yOffset?: number, hidePoints?: boolean, fmin?: number, fmax?: number, ghosts?: {points: number[][], hue: number, title: string}[], extra?: (f: number) => string, color: string, line: number,
+   * @param {{points: number[][], original?: number[][]|null, template?: number[][]|null, templateName?: string, yRange?: number|null, yOffset?: number, hidePoints?: boolean, fmin?: number, fmax?: number, ghosts?: {points: number[][], hue: number, number: number, title: string}[], extra?: (f: number) => string, color: string, line: number,
    *          tolerance: number, useTolerance: boolean, show: boolean, description: string}} m
    */
   function render(m) {
@@ -144,14 +189,16 @@ export function createPlot(svg, callbacks = {}) {
       yMin += m.yOffset ?? 0;
       yMax += m.yOffset ?? 0;
     }
-    const focused = svg.contains(document.activeElement) ? document.activeElement.dataset?.handle : undefined;
+    let focused = svg.contains(document.activeElement) ? document.activeElement.dataset?.handle : undefined;
+    if (focused !== undefined && followTo !== null) { focused = String(followTo); rovingIndex = followTo; }
+    followTo = null;
     drawGrid();
     const g = layers.clipped;
     g.replaceChildren();
     // Layer ghosts: each layer's own contribution, faint and behind everything else.
     for (const gh of m.ghosts ?? []) {
       const p = el("path", { d: path(gh.points), class: "ghost" });
-      p.style.stroke = `hsl(${Number(gh.hue) || 0} 70% var(--ghost-l, 62%))`; // set through the CSSOM so the page needs no inline styles
+      p.style.stroke = ghostColour(gh);
       p.append(el("title", {}, gh.title));
       g.append(p);
     }
@@ -173,6 +220,7 @@ export function createPlot(svg, callbacks = {}) {
       g.append(el("path", { d: path(m.points), class: "curve", stroke: color, "stroke-width": 1 + m.line, "stroke-dasharray": m.show ? "none" : "6 4" }));
       if (!m.hidePoints) for (const [f, v] of m.points) g.append(el("circle", { cx: xOf(f), cy: yOf(v), r: 3, class: "pt", stroke: color }));
     }
+    drawGhostMarks(m.ghosts ?? [], m.points);
     layers.handles.replaceChildren();
     const hs = m.hidePoints ? [] : m.handles ?? [];
     // handles keep their point's index, and a trim can hide some, so fall back to the first handle that is drawn
@@ -183,7 +231,7 @@ export function createPlot(svg, callbacks = {}) {
       layers.handles.append(el("circle", { cx, cy, r: 8, class: "handle-dot" }));
       // A large invisible circle is the real target: easy to hit with a finger.
       const c = el("circle", {
-        cx, cy, r: 22, class: "handle", tabindex: h.i === rovingIndex ? 0 : -1, role: "slider",
+        cx, cy, r: hitR, class: "handle", tabindex: h.i === rovingIndex ? 0 : -1, role: "slider",
         "data-handle": h.i, "data-f": h.f, "data-g": h.g,
         "aria-label": `Point ${h.i + 1}, ${formatHz(h.f)}`, "aria-orientation": "vertical",
         "aria-valuemin": yMin, "aria-valuemax": yMax, "aria-valuenow": Math.round(h.g * 100) / 100,
@@ -205,15 +253,21 @@ export function createPlot(svg, callbacks = {}) {
   const snap24 = (f) => Math.min(FMAX, Math.max(FMIN, Math.round(1000 * 2 ** (Math.round(24 * Math.log2(f / 1000)) / 24) * 1e6) / 1e6));
 
   svg.addEventListener("pointerdown", (ev) => {
-    const i = ev.target.dataset?.handle;
-    if (i === undefined || !callbacks.onDrag || ev.button !== 0) return;
+    if (ev.target.dataset?.handle === undefined) { if (ev.pointerType !== "mouse") onMove(ev); return; } // a tap reads the curve there
+    if (!callbacks.onDrag || ev.button !== 0) return;
     ev.preventDefault();
     const [x0, y0] = toSvg(ev);
-    drag = { i: Number(i), x0, y0, f0: Number(ev.target.dataset.f), g0: Number(ev.target.dataset.g), pointer: ev.pointerId };
+    // where the large targets of close points overlap, take the point nearest the finger, not the one drawn last
+    const away = (h) => Math.hypot(h.getAttribute("cx") - x0, h.getAttribute("cy") - y0);
+    const { handle, f, g } = [...layers.handles.querySelectorAll(".handle")].reduce((a, b) => (away(b) < away(a) ? b : a)).dataset;
+    drag = { i: Number(handle), x0, y0, f0: Number(f), g0: Number(g), pointer: ev.pointerId };
     rovingIndex = drag.i;
     svg.setPointerCapture(ev.pointerId);
     callbacks.onDragStart?.(drag.i);
   });
+  // The page scrolls when a finger moves over the plot, but not when it is on a point. CSS touch-action says the same;
+  // this is for browsers that don't apply it to shapes inside an SVG.
+  svg.addEventListener("touchstart", (ev) => { if (ev.target.dataset?.handle !== undefined && ev.cancelable) ev.preventDefault(); }, { passive: false });
   svg.addEventListener("pointerup", (ev) => {
     if (!drag || ev.pointerId !== drag.pointer) return;
     const i = drag.i;
@@ -246,6 +300,7 @@ export function createPlot(svg, callbacks = {}) {
     const at = all.findIndex((h) => h.dataset.handle === i);
     if (ev.key === "ArrowUp") callbacks.onNudge(Number(i), step);
     else if (ev.key === "ArrowDown") callbacks.onNudge(Number(i), -step);
+    else if (ev.shiftKey && (ev.key === "ArrowRight" || ev.key === "ArrowLeft")) callbacks.onNudgeHz?.(Number(i), ev.key === "ArrowRight" ? 1 : -1);
     else if (ev.key === "ArrowRight" || ev.key === "PageDown") all[Math.min(all.length - 1, at + 1)]?.focus();
     else if (ev.key === "ArrowLeft" || ev.key === "PageUp") all[Math.max(0, at - 1)]?.focus();
     else if (ev.key === "Home") all[0]?.focus();
@@ -288,5 +343,5 @@ export function createPlot(svg, callbacks = {}) {
   // On touch, keep the last reading after the finger lifts.
   svg.addEventListener("pointerleave", (ev) => { if (ev.pointerType === "mouse") hideHover(); });
 
-  return { render };
+  return { render, follow: (i) => { followTo = i; } };
 }

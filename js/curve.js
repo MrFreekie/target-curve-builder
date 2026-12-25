@@ -143,6 +143,26 @@ export function exportRange(doc) {
   return effectiveRange(grid);
 }
 
+/**
+ * The next frequency on the 1/24 octave grid around 1 kHz (the one a Shift-drag snaps to) above or below `f`, stepping
+ * over any in `taken` and stopping at the ends of the range. Returns `f` itself when there is nowhere to go.
+ * @param {number} f
+ * @param {1|-1} dir
+ * @param {number[]} taken frequencies other points already have
+ * @param {[number, number]} range lowest and highest frequency allowed
+ * @returns {number}
+ */
+export function stepFrequency(f, dir, taken, [lo, hi]) {
+  const at = 24 * Math.log2(f / 1000);
+  // the small slack lets a frequency rounded to 1e-6 Hz count as being on the grid
+  for (let k = dir > 0 ? Math.floor(at + 1e-4) + 1 : Math.ceil(at - 1e-4) - 1; ; k += dir) {
+    const next = Math.min(hi, Math.max(lo, Math.round(1000 * 2 ** (k / 24) * 1e6) / 1e6));
+    if ((next - f) * dir <= 0) return f;
+    if (!taken.includes(next)) return next;
+    if (next === lo || next === hi) return f;
+  }
+}
+
 /** Default maximum error (dB) for the "simplified" grid; the allowed range is 0.001 to 12. */
 export const DEFAULT_EPSILON = 0.1;
 
