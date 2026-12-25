@@ -18,7 +18,7 @@ const MAX_OPEN_POINTS = 40;
  * @param {{getActiveTab: () => number, setActiveTab: (n: number) => void}} layersUi
  */
 export function createImportUi(app, layersUi) {
-  const { $, update, showNotice, refreshAll, setDoc, expanded, download } = app;
+  const { $, update, showNotice, refreshAll, setDoc, announce, expanded, download } = app;
   const bindNum = createBindNum(app);
   // ---- import
   async function importFile(file, extra = []) {
@@ -233,6 +233,7 @@ export function createImportUi(app, layersUi) {
     } catch (e) {
       note.textContent = `Couldn't make a link: ${e.message}`;
     }
+    announce(note.textContent);
   });
   // A link opened from elsewhere (or pasted into this tab) loads its curve, then clears the address so a reload keeps
   // your own edits. If you already have a curve open it asks first.

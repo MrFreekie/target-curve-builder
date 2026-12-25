@@ -1,21 +1,21 @@
 :root {
   color-scheme: dark light;
   --bg: #14161a; --panel: #1d2026; --panel2: #262a32; --text: #e8eaed; --muted: #9aa0aa;
-  --border: #3a3f49; --accent: #4da3ff; --danger: #ff6b6b; --ok: #5bd48a;
+  --border: #3a3f49; --control: #7f8794; --accent: #4da3ff; --danger: #ff6b6b; --ok: #5bd48a;
   --grid: #323741; --grid-major: #4a505c; --focus: #ffd24d; --on-accent: #0b1520; --ghost-l: 62%;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     --bg: #f4f5f7; --panel: #ffffff; --panel2: #eceef2; --text: #1b1e23; --muted: #596070;
-    --border: #c3c8d2; --accent: #0b64c0; --danger: #b3261e; --ok: #1a7f43;
+    --border: #c3c8d2; --control: #757d8c; --accent: #0b64c0; --danger: #b3261e; --ok: #1a7f43;
     --grid: #dde0e6; --grid-major: #b9bec9; --focus: #b36b00; --on-accent: #ffffff; --ghost-l: 38%;
   }
 }
 :root[data-theme="light"] {
   color-scheme: light;
   --bg: #f4f5f7; --panel: #ffffff; --panel2: #eceef2; --text: #1b1e23; --muted: #596070;
-  --border: #c3c8d2; --accent: #0b64c0; --danger: #b3261e; --ok: #1a7f43;
+  --border: #c3c8d2; --control: #757d8c; --accent: #0b64c0; --danger: #b3261e; --ok: #1a7f43;
   --grid: #dde0e6; --grid-major: #b9bec9; --focus: #b36b00; --on-accent: #ffffff; --ghost-l: 38%;
 }
 :root[data-theme="dark"] { color-scheme: dark; }
@@ -26,9 +26,19 @@ h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
+.skip { position: fixed; top: 8px; left: 8px; z-index: 20; display: inline-flex; align-items: center; min-height: 44px; padding: 4px 14px; border: 1px solid var(--control); border-radius: 6px; background: var(--panel); color: var(--text); }
+.skip:not(:focus) { clip-path: inset(50%); pointer-events: none; }
+
+/* The top bar (Undo, Export) stays in view, except where it would take up too much of the screen. --bar is its height, set
+   by app.js, so a control reached with the keyboard is never scrolled underneath it. */
+@media (min-width: 700px) and (min-height: 600px) {
+  html { scroll-padding-top: calc(var(--bar, 130px) + 8px); }
+  .topbar { position: sticky; top: 0; z-index: 10; }
+}
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-button, select, input[type="text"] { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; min-height: 40px; padding: 4px 10px; }
+/* --control outlines anything you can press or type in (3:1 against what is around it); --border is only for panels and rules. */
+button, select, input[type="text"] { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--control); border-radius: 6px; min-height: 44px; padding: 4px 10px; }
 button, select, input[type="text"] { transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease, transform 120ms var(--ease-out); }
 button { cursor: pointer; }
 button:active:not(:disabled) { transform: scale(0.97); }
@@ -39,8 +49,11 @@ button:active:not(:disabled) { transform: scale(0.97); }
 button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 select:disabled { opacity: 0.5; pointer-events: none; }
-input[type="color"] { width: 56px; height: 40px; padding: 2px; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; }
+input[type="color"] { width: 56px; height: 44px; padding: 2px; background: var(--panel2); border: 1px solid var(--control); border-radius: 6px; }
 input[type="checkbox"], input[type="radio"] { width: 28px; height: 28px; margin: 8px; accent-color: var(--accent); }
+/* A tick box sits in a label that fills 44 x 44 px, so a fingertip near it counts. */
+.hit { display: inline-flex; flex: none; padding: 8px; cursor: pointer; }
+.hit input[type="checkbox"] { margin: 0; cursor: inherit; }
 input[aria-invalid="true"] { border-color: var(--danger); outline: 2px solid var(--danger); }
 
 .layout { display: grid; grid-template-columns: clamp(400px, 33vw, 540px) 1fr; gap: 16px; padding: 16px; align-items: start; }
@@ -48,7 +61,7 @@ input[aria-invalid="true"] { border-color: var(--danger); outline: 2px solid var
 .side section, .main > section { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
 .field { display: grid; grid-template-columns: 1fr 140px; align-items: center; gap: 8px; margin-bottom: 6px; }
 .field input[type="text"], .field select { width: 100%; }
-.field input[type="checkbox"] { justify-self: start; }
+.field .hit { justify-self: start; }
 .field-msg { grid-column: 1 / -1; margin: 0; color: var(--danger); font-size: 0.85rem; overflow-wrap: anywhere; }
 button.wide { width: 100%; margin-bottom: 8px; text-align: left; }
 [hidden] { display: none !important; } /* so display rules on a class never show a hidden element */
@@ -57,15 +70,15 @@ button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0
 .brand { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .name-field { grid-template-columns: auto 1fr; }
 .colour-row { display: flex; gap: 6px; align-items: center; }
-.iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 40px; min-height: 40px; padding: 0; }
-.check-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; padding: 0; }
+.check-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .check-row input[type="text"] { flex: 1; min-width: 0; width: auto; }
 .check-row select { flex: 1; min-width: 0; width: auto; }
 .name-row { display: flex; gap: 6px; min-width: 0; }
 .name-row input { flex: 1; min-width: 0; width: auto; }
 .name-row button { white-space: nowrap; font-size: 0.85rem; }
 .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-dialog.about { max-width: 70ch; max-height: calc(100vh - 48px); overflow-y: auto; padding: 16px 20px; color: var(--muted); }
+dialog.about { max-width: 70ch; padding: 16px 20px; color: var(--muted); }
 .about .row-head { margin-bottom: 8px; }
 .about h2 { margin-bottom: 0; }
 .about h3 { font-size: 0.95rem; margin: 16px 0 6px; color: var(--text); }
@@ -74,8 +87,8 @@ dialog.about { max-width: 70ch; max-height: calc(100vh - 48px); overflow-y: auto
 .about a { color: var(--accent); }
 .tabitem { display: inline-flex; }
 .tabitem .tab { border-radius: 8px 0 0 0; }
-.eye { display: inline-flex; align-items: center; min-height: 44px; min-width: 40px; justify-content: center; padding: 6px 8px; border-radius: 0 8px 0 0; border-bottom: none; background: var(--panel2); color: var(--muted); }
-.eye[aria-pressed="true"] { color: var(--text); border-color: var(--border); box-shadow: none; }
+.eye { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; justify-content: center; padding: 6px 8px; border-radius: 0 8px 0 0; border-bottom: none; background: var(--panel2); color: var(--muted); }
+.eye[aria-pressed="true"] { color: var(--text); border-color: var(--control); box-shadow: none; }
 .tab { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 12px; max-width: 10em; border-radius: 8px 8px 0 0; border-bottom: none; background: var(--panel2); color: var(--muted); }
 .tab .tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab .tab-count { font-size: 0.75rem; opacity: 0.8; }
@@ -100,17 +113,17 @@ fieldset label { display: flex; align-items: center; gap: 4px; min-height: 44px;
 .layers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .layer { border: 1px solid var(--border); border-radius: 6px; background: var(--panel2); }
 .layer.off .title { color: var(--muted); }
-.layer-head { display: flex; align-items: center; gap: 6px; padding: 4px 6px; }
-.layer-head .title { flex: 1; min-width: 0; text-align: left; background: none; border: 0; }
+.layer-head { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px 2px; }
+.layer-head .title { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 4px 6px; }
 .layer-head button.icon, .pts-table button.icon { min-width: 44px; min-height: 44px; padding: 4px; }
-.layer-head input[type="checkbox"] { margin: 8px 4px; }
+.layer-head button[data-action="del"] { margin-left: 14px; } /* well clear of Down, so a finger can't delete by mistake */
 .layer-body { padding: 6px 10px 10px; border-top: 1px solid var(--border); }
 .layer-body .field { grid-template-columns: 1fr 110px; }
 .pts-table { width: 100%; border-collapse: collapse; margin: 4px 0; }
 .pts-table td { padding: 2px; }
 .pts-table input { width: 100%; }
 
-.plot { width: 100%; height: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; touch-action: none; }
+.plot { width: 100%; height: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; touch-action: pan-y pinch-zoom; }
 .plot .minor { stroke: var(--grid); stroke-width: 1; }
 .plot .major { stroke: var(--grid-major); stroke-width: 1; }
 .plot .zero { stroke: var(--muted); stroke-width: 1.2; }
@@ -137,8 +150,10 @@ thead th { position: sticky; top: 0; background: var(--panel2); }
 .status li.warn::before { content: "! "; color: var(--focus); font-weight: 700; }
 .note { color: var(--muted); margin: 0; font-size: 0.9rem; }
 
-a.bmc { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 14px; font-size: 0.92rem; border-radius: 8px; background: #ffdd00; color: #000; border: 2px solid #000; font-weight: 700; text-decoration: none; }
-a.bmc:hover { filter: brightness(0.95); }
+a.bmc { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px; font-size: 0.85rem; border-radius: 6px; background: transparent; color: var(--muted); border: 1px solid var(--control); text-decoration: none; }
+@media (hover: hover) and (pointer: fine) {
+  a.bmc:hover { color: var(--text); border-color: var(--accent); }
+}
 /* Narrower windows keep two columns with a slimmer left bar; only a tablet or phone stacks them. */
 @media (max-width: 1200px) {
   .layout { grid-template-columns: minmax(340px, 400px) 1fr; }
@@ -150,18 +165,26 @@ a.bmc:hover { filter: brightness(0.95); }
 /* On a phone the plot scrolls sideways instead of shrinking until its text is unreadable. */
 .plot-scroll { overflow-x: auto; }
 @media (max-width: 600px) {
-  .plot { min-width: 640px; }
+  .side section { padding: 12px 8px; }
+  .tab-panel { padding: 8px 4px; }
+  .plot { min-width: 640px; touch-action: pan-x pan-y pinch-zoom; }
 }
 /* A pressed on/off button shows a tick as well as the outline, so the state is not just a colour. */
 .toggle::before { content: "\2713\00a0"; opacity: 0; transition: opacity 120ms ease; }
 .toggle[aria-pressed="true"]::before { opacity: 1; }
 
 .plot-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.plot-tools input[type="range"] { flex: 1; min-width: 140px; max-width: 320px; height: 40px; accent-color: var(--accent); }
+.plot-tools input[type="range"] { flex: 1; min-width: 140px; max-width: 320px; height: 44px; accent-color: var(--accent); }
 .plot-tools output { min-width: 5ch; font-variant-numeric: tabular-nums; }
 .plot .ghost { fill: none; stroke-width: 1.6; opacity: 0.6; stroke-linejoin: round; }
+/* Each ghost carries its layer's number, on the plot and on the row, so the lines can be told apart without colour. */
+.plot .ghost-mark { pointer-events: none; }
+.plot .ghost-mark rect { fill: var(--panel); stroke-width: 1.6; }
+.plot .ghost-mark text { fill: var(--text); font-size: 13px; font-weight: 600; }
 .layer.ghosted { border-left: 5px solid hsl(var(--gh) 70% var(--ghost-l)); }
-.plot .handle { fill: transparent; stroke: none; cursor: ns-resize; }
+.ghost-no { display: none; flex: none; min-width: 20px; padding: 0 3px; text-align: center; font-size: 0.8rem; font-weight: 600; border: 2px solid hsl(var(--gh) 70% var(--ghost-l)); border-radius: 4px; background: var(--panel); }
+.layer.ghosted .ghost-no { display: block; }
+.plot .handle { fill: transparent; stroke: none; cursor: ns-resize; touch-action: none; }
 .plot .handle-dot { fill: var(--accent); stroke: var(--bg); stroke-width: 2; pointer-events: none; }
 .plot .handle { transition: stroke-width 100ms var(--ease-out); }
 .plot .handle:focus-visible { stroke: var(--focus); stroke-width: 3; outline: none; }
@@ -173,7 +196,7 @@ a.bmc:hover { filter: brightness(0.95); }
 .notice p { margin: 0; flex: 1; min-width: 200px; }
 .plot { outline: 3px dashed transparent; outline-offset: 0; transition: outline-color 120ms ease, outline-offset 120ms var(--ease-out); }
 .dropping .plot { outline: 3px dashed var(--accent); outline-offset: 4px; }
-dialog { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 10px; max-width: 520px; width: calc(100% - 32px); }
+dialog { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 10px; max-width: 520px; width: calc(100% - 32px); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; }
 dialog[open] { opacity: 1; transform: scale(1); transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
 @starting-style { dialog[open] { opacity: 0; transform: scale(0.96); } }
 dialog::backdrop { background: rgba(0, 0, 0, 0.55); transition: opacity 200ms var(--ease-out); }

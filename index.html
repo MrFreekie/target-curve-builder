@@ -28,6 +28,7 @@
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+  <a class="skip" href="#main">Skip to the plot</a>
   <header class="topbar">
     <div class="brand">
       <div class="titles">
@@ -65,9 +66,9 @@
         <div class="field"><label for="p-line">Line width</label>
           <select id="p-line"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
         </div>
-        <div class="field"><label for="p-show">Enable</label><input id="p-show" type="checkbox"></div>
+        <div class="field"><label for="p-show">Enable</label><label class="hit"><input id="p-show" type="checkbox"></label></div>
         <div class="field"><label for="p-tol">Tolerance (± dB)</label><input id="p-tol" type="text" inputmode="decimal" autocomplete="off"></div>
-        <div class="field"><label for="p-usetol">Show tolerance</label><input id="p-usetol" type="checkbox"></div>
+        <div class="field"><label for="p-usetol">Show tolerance</label><label class="hit"><input id="p-usetol" type="checkbox"></label></div>
         <div class="field"><label for="p-offset">Offset (dB, optional)</label><input id="p-offset" type="text" inputmode="decimal" autocomplete="off" placeholder="none"></div>
       </section>
 
@@ -87,19 +88,19 @@
 
       <section aria-labelledby="h-grid">
         <h2 id="h-grid">Output grid</h2>
-        <div class="field"><label for="hide-points">Hide points (lines only)</label><input id="hide-points" type="checkbox"></div>
+        <div class="field"><label for="hide-points">Hide points (lines only)</label><label class="hit"><input id="hide-points" type="checkbox"></label></div>
         <fieldset id="grid-modes">
           <legend class="sr-only">Output grid resolution</legend>
         </fieldset>
-        <div class="field"><label for="g-simplify">Breakpoints only</label><input id="g-simplify" type="checkbox"></div>
+        <div class="field"><label for="g-simplify">Breakpoints only</label><label class="hit"><input id="g-simplify" type="checkbox"></label></div>
         <div class="field" id="eps-field" hidden><label for="g-eps">Max error (dB)</label><input id="g-eps" type="text" inputmode="decimal" autocomplete="off"></div>
         <p class="note" id="eps-note" hidden>Breakpoints only assumes Smaart draws straight lines between points on its log frequency axis. That has not been confirmed in Smaart yet, so check the curve there before relying on it.</p>
         <div class="field"><label for="trim-low">Low trim (Hz)</label>
-          <div class="check-row"><input id="trim-low-on" type="checkbox" aria-label="Use the low trim"><input id="trim-low" type="text" inputmode="decimal" autocomplete="off"></div></div>
+          <div class="check-row"><label class="hit"><input id="trim-low-on" type="checkbox" aria-label="Use the low trim"></label><input id="trim-low" type="text" inputmode="decimal" autocomplete="off"></div></div>
         <div class="field"><label for="trim-high">High trim (Hz)</label>
-          <div class="check-row"><input id="trim-high-on" type="checkbox" aria-label="Use the high trim"><input id="trim-high" type="text" inputmode="decimal" autocomplete="off"></div></div>
+          <div class="check-row"><label class="hit"><input id="trim-high-on" type="checkbox" aria-label="Use the high trim"></label><input id="trim-high" type="text" inputmode="decimal" autocomplete="off"></div></div>
         <div class="field"><label for="n-at">Normalise at (Hz)</label>
-          <div class="check-row"><input id="n-on" type="checkbox" aria-label="Normalise"><input id="n-at" type="text" inputmode="decimal" autocomplete="off"></div></div>
+          <div class="check-row"><label class="hit"><input id="n-on" type="checkbox" aria-label="Normalise"></label><input id="n-at" type="text" inputmode="decimal" autocomplete="off"></div></div>
       </section>
 
       <section aria-labelledby="h-trace">
@@ -108,18 +109,18 @@
         <button type="button" id="btn-trace" class="wide">Import trace…</button>
         <div id="trace-ctl" hidden>
           <p class="note" id="trace-info"></p>
-          <div class="field"><label for="tr-show">Show trace</label><input id="tr-show" type="checkbox"></div>
+          <div class="field"><label for="tr-show">Show trace</label><label class="hit"><input id="tr-show" type="checkbox"></label></div>
           <div class="field"><label for="tr-offset">Offset (dB)</label><input id="tr-offset" type="text" inputmode="decimal" autocomplete="off"></div>
           <div class="field"><label for="tr-smooth">Smoothing</label><select id="tr-smooth"></select></div>
           <div class="field"><label for="tr-smooth-lf">Smoothing at LF</label><select id="tr-smooth-lf"></select></div>
           <div class="field"><label for="tr-peak">Peak bias</label><select id="tr-peak"></select></div>
           <p class="note">Smoothing at LF starts at 20 Hz and eases into the main smoothing by 20 kHz. Peak bias makes peaks count more than dips inside the smoothing window, so the line rides over the peaks.</p>
           <div id="tr-coh-row" hidden>
-            <div class="field"><label for="tr-coh-on">Ignore low coherence</label><div class="check-row"><input id="tr-coh-on" type="checkbox"><input id="tr-coh" type="text" inputmode="decimal" autocomplete="off" aria-label="Coherence threshold"></div></div>
+            <div class="field"><label for="tr-coh-on">Ignore low coherence</label><div class="check-row"><label class="hit"><input id="tr-coh-on" type="checkbox"></label><input id="tr-coh" type="text" inputmode="decimal" autocomplete="off" aria-label="Coherence threshold"></div></div>
           </div>
-          <div class="field"><label for="tr-norm">Set 0 dB</label><div class="check-row"><input id="tr-norm" type="checkbox"><select id="tr-norm-at" aria-label="Zero reference"><option value="1k">at 1 kHz</option><option value="avg">at the 1 to 4 kHz average</option></select></div></div>
+          <div class="field"><label for="tr-norm">Set 0 dB</label><div class="check-row"><label class="hit"><input id="tr-norm" type="checkbox"></label><select id="tr-norm-at" aria-label="Zero reference"><option value="1k">at 1 kHz</option><option value="avg">at the 1 to 4 kHz average</option></select></div></div>
           <div id="tr-export" hidden>
-            <div class="field"><label for="tr-subtract">Subtract the target</label><input id="tr-subtract" type="checkbox"></div>
+            <div class="field"><label for="tr-subtract">Subtract the target</label><label class="hit"><input id="tr-subtract" type="checkbox"></label></div>
             <p class="note">For a processor that inverts the measurement: subtracting the target makes the correction follow it. Untick to add it instead.</p>
             <button type="button" id="tr-download" class="wide">Download trace with target</button>
           </div>
@@ -135,10 +136,11 @@
       </section>
     </aside>
 
-    <main class="main">
-      <div id="notice" class="notice" role="status" hidden></div>
+    <main class="main" id="main" tabindex="-1">
+      <div id="announce" class="sr-only" role="status"></div>
+      <div id="notice" class="notice" hidden></div>
       <div class="plot-tools">
-        <label for="zoom-auto">Auto range</label><input id="zoom-auto" type="checkbox" checked>
+        <label for="zoom-auto">Auto range</label><label class="hit"><input id="zoom-auto" type="checkbox" checked></label>
         <label for="zoom">Zoom ± dB</label>
         <input id="zoom" type="range" min="15" max="40" step="1" value="24" disabled aria-describedby="zoom-val">
         <output id="zoom-val" for="zoom">Auto</output>
@@ -148,7 +150,7 @@
         <button type="button" id="yoff-reset">Centre</button>
         <button type="button" id="btn-ghosts" class="toggle" aria-pressed="false">Layer ghosts</button>
       </div>
-      <div class="plot-scroll"><svg id="plot" class="plot" aria-describedby="points-table"><title>Target curve plot</title></svg></div>
+      <div class="plot-scroll"><svg id="plot" class="plot" aria-describedby="handle-hint"><title>Target curve plot</title></svg></div>
       <p class="note" id="handle-hint"></p>
       <p class="note">Dashed curve line: Enable is off. Dashed grey line: the imported original.</p>
       <p class="note" id="trace-legend" hidden></p>
